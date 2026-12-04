@@ -1,0 +1,217 @@
+export type WordbookKind = 'manual' | 'external'
+
+export interface WordbookMeta {
+  id: string
+  name: string
+  description?: string
+  kind: WordbookKind
+  createdAt: number
+  updatedAt: number
+  deleted?: boolean
+  deletedAt?: number
+}
+
+export type EntryStatus = 'ok' | 'pending' | 'notfound'
+
+export interface DictItem {
+  entryId: string
+  hw: string
+  fl: string
+  ipa?: string
+  audioUrl?: string
+  defs: string[]
+}
+
+export interface DictData {
+  source: 'mw-learners' | 'manual'
+  fetchedAt: number
+  headword: string
+  items: DictItem[]
+}
+
+export interface OccurrenceSense {
+  entryId: string
+  defIndex: number
+  text: string
+}
+
+export type OccurrenceSource =
+  | { kind: 'manual'; label?: string }
+  | {
+      kind: 'external'
+      app: string
+      refId: string
+      label: string
+      payload?: Record<string, unknown>
+    }
+
+export interface Occurrence {
+  id: string
+  context: string
+  ranges: [number, number][]
+  surface: string[]
+  spellingParts: string[]
+  translation?: string
+  source: OccurrenceSource
+  senses?: OccurrenceSense[]
+  note: string
+  createdAt: number
+  updatedAt: number
+  deleted?: boolean
+  deletedAt?: number
+}
+
+export type ReviewStage = 'recognition' | 'spelling'
+
+export interface SerializedFsrsCard {
+  due: number
+  stability: number
+  difficulty: number
+  elapsed_days: number
+  scheduled_days: number
+  reps: number
+  lapses: number
+  state: number
+  last_review?: number
+}
+
+export interface CardState {
+  stage: ReviewStage
+  streak: number
+  fsrs: SerializedFsrsCard
+  updatedAt: number
+}
+
+export interface Entry {
+  id: string
+  wordbookId: string
+  key: string
+  status: EntryStatus
+  query: string
+  dict?: DictData
+  metaUpdatedAt: number
+  occurrences: Occurrence[]
+  card: CardState
+  createdAt: number
+  deleted?: boolean
+  deletedAt?: number
+}
+
+export interface SyncedSettings {
+  mwKey: string
+  mwKeyUpdatedAt: number
+  appearance: {
+    fontSize: number
+    maxWidth?: number
+    updatedAt: number
+  }
+  savedLabels: {
+    items: string[]
+    updatedAt: number
+  }
+  fsrs: {
+    requestRetention: number
+    maximumInterval: number
+    updatedAt: number
+  }
+  lastWordbookId?: string
+  reviewScopeIds?: string[]
+  prefsUpdatedAt: number
+}
+
+export interface DeviceLocal {
+  deviceId: string
+  github: {
+    owner: string
+    repo: string
+    token: string
+    branch: string
+  }
+  syncedShas: Record<string, string>
+  lastPullAt: number
+  lastPushAt: number
+}
+
+export interface UsageRecord {
+  date: string
+  devices: Record<string, number>
+}
+
+export interface WordbookIndexFile {
+  wordbooks: WordbookMeta[]
+}
+
+export interface WordbookDataFile {
+  wordbookId: string
+  entries: Entry[]
+}
+
+export interface UsageFile {
+  days: UsageRecord[]
+}
+
+export interface ExportBundle {
+  version: number
+  exportedAt: number
+  wordbooks: WordbookMeta[]
+  entries: Entry[]
+  settings: SyncedSettings
+  usage: UsageRecord[]
+}
+
+export type ReviewGrade = 'again' | 'hard' | 'good' | 'easy'
+
+export type SyncStateKind =
+  | 'unconfigured'
+  | 'synced'
+  | 'syncing'
+  | 'pending'
+  | 'offline'
+  | 'error'
+
+export interface SyncStatusInfo {
+  kind: SyncStateKind
+  pendingCount: number
+  lastSyncAt: number
+  errorMessage?: string
+}
+
+export const DEFAULT_FONT_SIZE = 18
+export const MIN_FONT_SIZE = 8
+export const MAX_FONT_SIZE = 24
+export const DEFAULT_MAX_WIDTH = 800
+export const MIN_MAX_WIDTH = 600
+export const MAX_MAX_WIDTH = 1280
+export const DEFAULT_REQUEST_RETENTION = 0.9
+export const MIN_REQUEST_RETENTION = 0.75
+export const MAX_REQUEST_RETENTION = 0.97
+export const DEFAULT_MAXIMUM_INTERVAL = 36500
+export const MAX_CONTEXT_LENGTH = 2000
+export const MAX_SELECTED_TOKENS = 20
+export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000
+export const DAILY_MW_WARN_LIMIT = 900
+export const DAILY_MW_HARD_LIMIT = 1000
+
+export function createDefaultSettings(now = 0): SyncedSettings {
+  return {
+    mwKey: '',
+    mwKeyUpdatedAt: now,
+    appearance: {
+      fontSize: DEFAULT_FONT_SIZE,
+      maxWidth: DEFAULT_MAX_WIDTH,
+      updatedAt: now
+    },
+    savedLabels: {
+      items: [],
+      updatedAt: now
+    },
+    fsrs: {
+      requestRetention: DEFAULT_REQUEST_RETENTION,
+      maximumInterval: DEFAULT_MAXIMUM_INTERVAL,
+      updatedAt: now
+    },
+    lastWordbookId: undefined,
+    reviewScopeIds: [],
+    prefsUpdatedAt: now
+  }
+}

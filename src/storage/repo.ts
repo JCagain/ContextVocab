@@ -1,0 +1,654 @@
+import {
+  createDefaultSettings,
+  type DeviceLocal,
+  type Entry,
+  type ExportBundle,
+  type Occurrence,
+  type SyncedSettings,
+  type UsageRecord,
+  type WordbookMeta
+} from '../core/types'
+import { formatDateYYYYMMDD, mergeExportBundles } from '../core/merge'
+import { getDB, notifyIfStorageFatal, type DictCacheRecord } from './db'
+
+type MutationListener = (paths: string[]) => void
+const mutationListeners = new Set<MutationListener>()
+
+export function onLocalMutation(listener: MutationListener): () => void {
+  mutationListeners.add(listener)
+  return () => mutationListeners.delete(listener)
+}
+
+function emitMutation(paths: string[]): void {
+  for (const fn of mutationListeners) {
+    fn(paths)
+  }
+}
+
+export function wordbookFilePath(wordbookId: string): string {
+  return `wordbooks/${wordbookId}.json`
+}
+
+export const PATH_WORDBOOK_INDEX = 'wordbooks/index.json'
+export const PATH_SETTINGS = 'settings.json'
+export const PATH_USAGE = 'usage.json'
+
+export async function enqueueOutbox(paths: string[]): Promise<void> {
+  if (paths.length === 0) return
+  try {
+    const db = await getDB()
+    const tx = db.transaction('outbox', 'readwrite')
+    const existing = await tx.store.getAll()
+    const existingPaths = new Set(existing.map((r) => r.path))
+    const now = Date.now()
+    for (const p of paths) {
+      if (!existingPaths.has(p)) {
+        await tx.store.add({ path: p, createdAt: now })
+        existingPaths.add(p)
+      }
+    }
+    await tx.done
+    emitMutation(paths)
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+export async function getOutboxPaths(): Promise<{ id: number; path: string }[]> {
+  const db = await getDB()
+  const items = await db.getAll('outbox')
+  return items
+    .filter((i): i is { id: number; path: string; createdAt: number } => i.id !== undefined)
+    .map((i) => ({ id: i.id, path: i.path }))
+}
+
+export async function clearOutboxIds(ids: number[]): Promise<void> {
+  if (ids.length === 0) return
+  const db = await getDB()
+  const tx = db.transaction('outbox', 'readwrite')
+  for (const id of ids) {
+    await tx.store.delete(id)
+  }
+  await tx.done
+}
+
+// --- DeviceLocal ---
+
+export async function getDeviceLocal(): Promise<DeviceLocal> {
+  const db = await getDB()
+  const existing = await db.get('local', 'device')
+  if (existing) return existing
+  const fresh: DeviceLocal = {
+    deviceId: crypto.randomUUID(),
+    github: { owner: '', repo: '', token: '', branch: 'main' },
+    syncedShas: {},
+    lastPullAt: 0,
+    lastPushAt: 0
+  }
+  try {
+    await db.put('local', fresh, 'device')
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+  return fresh
+}
+
+export async function saveDeviceLocal(local: DeviceLocal): Promise<void> {
+  try {
+    const db = await getDB()
+    await db.put('local', local, 'device')
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+// --- Settings ---
+
+export async function getSyncedSettings(): Promise<SyncedSettings> {
+  const db = await getDB()
+  const existing = await db.get('settings', 'synced')
+  if (existing) return existing
+  const defaults = createDefaultSettings(0)
+  try {
+    await db.put('settings', defaults, 'synced')
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+  return defaults
+}
+
+export async function saveSyncedSettings(
+  settings: SyncedSettings,
+  syncOutbox = true
+): Promise<void> {
+  try {
+    const db = await getDB()
+    await db.put('settings', settings, 'synced')
+    if (syncOutbox) {
+      await enqueueOutbox([PATH_SETTINGS])
+    }
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+// --- Wordbooks ---
+
+export async function getAllWordbooks(includeDeleted = false): Promise<WordbookMeta[]> {
+  const db = await getDB()
+  const all = await db.getAll('wordbooks')
+  const list = includeDeleted ? all : all.filter((w) => !w.deleted)
+  return list.sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export async function getWordbook(id: string): Promise<WordbookMeta | undefined> {
+  const db = await getDB()
+  return db.get('wordbooks', id)
+}
+
+export async function saveWordbook(
+  wb: WordbookMeta,
+  syncOutbox = true
+): Promise<void> {
+  try {
+    const db = await getDB()
+    await db.put('wordbooks', wb)
+    if (syncOutbox) {
+      await enqueueOutbox([PATH_WORDBOOK_INDEX])
+    }
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+export async function createWordbook(
+  name: string,
+  description?: string
+): Promise<WordbookMeta> {
+  const trimmed = name.trim()
+  if (!trimmed) {
+    throw new Error('单词本名称不能为空。')
+  }
+  const existing = await getAllWordbooks(false)
+  if (existing.some((w) => w.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+    throw new Error(`已存在名为「${trimmed}」的单词本，请换一个名称。`)
+  }
+  const now = Date.now()
+  const wb: WordbookMeta = {
+    id: crypto.randomUUID(),
+    name: trimmed,
+    description: description?.trim() || undefined,
+    kind: 'manual',
+    createdAt: now,
+    updatedAt: now
+  }
+  await saveWordbook(wb, true)
+  return wb
+}
+
+export async function updateWordbook(
+  id: string,
+  name: string,
+  description?: string
+): Promise<WordbookMeta> {
+  const trimmed = name.trim()
+  if (!trimmed) {
+    throw new Error('单词本名称不能为空。')
+  }
+  const existing = await getAllWordbooks(false)
+  if (
+    existing.some(
+      (w) => w.id !== id && w.name.trim().toLowerCase() === trimmed.toLowerCase()
+    )
+  ) {
+    throw new Error(`已存在名为「${trimmed}」的单词本，请换一个名称。`)
+  }
+  const current = await getWordbook(id)
+  if (!current) {
+    throw new Error('找不到该单词本。')
+  }
+  const updated: WordbookMeta = {
+    ...current,
+    name: trimmed,
+    description: description?.trim() || undefined,
+    updatedAt: Date.now()
+  }
+  await saveWordbook(updated, true)
+  return updated
+}
+
+export async function deleteWordbook(id: string): Promise<void> {
+  const current = await getWordbook(id)
+  if (!current) return
+  const now = Math.max(Date.now(), current.updatedAt + 1)
+  const tombstoned: WordbookMeta = {
+    ...current,
+    deleted: true,
+    deletedAt: now
+  }
+  try {
+    const db = await getDB()
+    const entries = await db.getAllFromIndex('entries', 'wordbookId', id)
+    const tx = db.transaction(['wordbooks', 'entries'], 'readwrite')
+    await tx.objectStore('wordbooks').put(tombstoned)
+    for (const entry of entries) {
+      if (!entry.deleted) {
+        const entryDelAt = Math.max(
+          now,
+          entry.metaUpdatedAt + 1,
+          entry.card.updatedAt + 1
+        )
+        await tx.objectStore('entries').put({
+          ...entry,
+          deleted: true,
+          deletedAt: entryDelAt
+        })
+      }
+    }
+    await tx.done
+    await enqueueOutbox([PATH_WORDBOOK_INDEX, wordbookFilePath(id)])
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+export async function ensureDefaultWordbook(): Promise<WordbookMeta> {
+  const active = await getAllWordbooks(false)
+  if (active.length > 0) return active[0]
+  return createWordbook('默认单词本')
+}
+
+// --- Entries ---
+
+export async function getAllEntries(includeDeleted = false): Promise<Entry[]> {
+  const db = await getDB()
+  const all = await db.getAll('entries')
+  return includeDeleted ? all : all.filter((e) => !e.deleted)
+}
+
+export async function getEntriesByWordbook(
+  wordbookId: string,
+  includeDeleted = false
+): Promise<Entry[]> {
+  const db = await getDB()
+  const all = await db.getAllFromIndex('entries', 'wordbookId', wordbookId)
+  return includeDeleted ? all : all.filter((e) => !e.deleted)
+}
+
+export async function getEntriesByWordbookAndKey(
+  wordbookId: string,
+  key: string
+): Promise<Entry[]> {
+  const db = await getDB()
+  const all = await db.getAllFromIndex('entries', 'wordbookId_key', [
+    wordbookId,
+    key
+  ])
+  return all.filter((e) => !e.deleted)
+}
+
+export async function getEntry(id: string): Promise<Entry | undefined> {
+  const db = await getDB()
+  return db.get('entries', id)
+}
+
+export async function saveEntry(
+  entry: Entry,
+  syncOutbox = true
+): Promise<void> {
+  try {
+    const db = await getDB()
+    await db.put('entries', entry)
+    if (syncOutbox) {
+      await enqueueOutbox([wordbookFilePath(entry.wordbookId)])
+    }
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+export async function deleteEntry(entryId: string): Promise<void> {
+  const entry = await getEntry(entryId)
+  if (!entry) return
+  const maxOccTs = entry.occurrences.reduce(
+    (m, o) => Math.max(m, o.updatedAt, o.deletedAt ?? 0, o.createdAt),
+    0
+  )
+  const deletedAt = Math.max(
+    Date.now(),
+    entry.metaUpdatedAt + 1,
+    entry.card.updatedAt + 1,
+    maxOccTs + 1
+  )
+  await saveEntry({ ...entry, deleted: true, deletedAt }, true)
+}
+
+/**
+ * 同单词本内合并两个条目：出处合并，复习状态保留 due 更早者，词典信息保留目标条目的。
+ */
+export async function mergeEntriesInSameWordbook(
+  sourceEntryId: string,
+  targetEntryId: string
+): Promise<Entry> {
+  const source = await getEntry(sourceEntryId)
+  const target = await getEntry(targetEntryId)
+  if (!source || !target) {
+    throw new Error('找不到要合并的词条。')
+  }
+  const now = Date.now()
+
+  const mergedOccurrences: Occurrence[] = [...target.occurrences]
+  const targetOccIds = new Set(mergedOccurrences.map((o) => o.id))
+  for (const occ of source.occurrences) {
+    if (!occ.deleted && !targetOccIds.has(occ.id)) {
+      mergedOccurrences.push({ ...occ, updatedAt: now })
+    }
+  }
+
+  const earlierCard =
+    source.card.fsrs.due < target.card.fsrs.due
+      ? { ...source.card, updatedAt: now }
+      : { ...target.card, updatedAt: now }
+
+  const updatedTarget: Entry = {
+    ...target,
+    occurrences: mergedOccurrences,
+    card: earlierCard
+  }
+
+  const maxSourceTs = source.occurrences.reduce(
+    (m, o) => Math.max(m, o.updatedAt, o.deletedAt ?? 0, o.createdAt),
+    0
+  )
+  const deletedSource: Entry = {
+    ...source,
+    deleted: true,
+    deletedAt: Math.max(
+      now,
+      source.metaUpdatedAt + 1,
+      source.card.updatedAt + 1,
+      maxSourceTs + 1
+    )
+  }
+
+  try {
+    const db = await getDB()
+    const tx = db.transaction('entries', 'readwrite')
+    await tx.store.put(updatedTarget)
+    await tx.store.put(deletedSource)
+    await tx.done
+    await enqueueOutbox([wordbookFilePath(target.wordbookId)])
+    return updatedTarget
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+/**
+ * 跨单词本移动条目：原单词本对原 entry.id 写删除墓碑，目标单词本写入新 id 条目（或并入目标已有条目），两份文件同一次 commit 提交。
+ */
+export async function moveEntryToWordbook(
+  sourceEntryId: string,
+  targetWordbookId: string,
+  mergeTargetEntryId?: string
+): Promise<Entry> {
+  const source = await getEntry(sourceEntryId)
+  if (!source) {
+    throw new Error('找不到要移动的词条。')
+  }
+  if (source.wordbookId === targetWordbookId) {
+    return source
+  }
+
+  const now = Date.now()
+  const maxSourceTs = source.occurrences.reduce(
+    (m, o) => Math.max(m, o.updatedAt, o.deletedAt ?? 0, o.createdAt),
+    0
+  )
+  const deletedSource: Entry = {
+    ...source,
+    deleted: true,
+    deletedAt: Math.max(
+      now,
+      source.metaUpdatedAt + 1,
+      source.card.updatedAt + 1,
+      maxSourceTs + 1
+    )
+  }
+
+  let resultEntry: Entry
+  if (mergeTargetEntryId) {
+    const target = await getEntry(mergeTargetEntryId)
+    if (!target) {
+      throw new Error('找不到目标词条。')
+    }
+    const mergedOccs: Occurrence[] = [...target.occurrences]
+    const existingIds = new Set(mergedOccs.map((o) => o.id))
+    for (const occ of source.occurrences) {
+      if (!occ.deleted) {
+        const newId = existingIds.has(occ.id) ? crypto.randomUUID() : occ.id
+        mergedOccs.push({ ...occ, id: newId, updatedAt: now })
+      }
+    }
+    const earlierCard =
+      source.card.fsrs.due < target.card.fsrs.due
+        ? { ...source.card, updatedAt: now }
+        : { ...target.card, updatedAt: now }
+
+    resultEntry = {
+      ...target,
+      occurrences: mergedOccs,
+      card: earlierCard
+    }
+  } else {
+    resultEntry = {
+      ...source,
+      id: crypto.randomUUID(),
+      wordbookId: targetWordbookId,
+      metaUpdatedAt: now,
+      card: { ...source.card, updatedAt: now },
+      occurrences: source.occurrences
+        .filter((o) => !o.deleted)
+        .map((o) => ({ ...o, updatedAt: now })),
+      deleted: undefined,
+      deletedAt: undefined
+    }
+  }
+
+  try {
+    const db = await getDB()
+    const tx = db.transaction('entries', 'readwrite')
+    await tx.store.put(deletedSource)
+    await tx.store.put(resultEntry)
+    await tx.done
+    await enqueueOutbox([
+      wordbookFilePath(source.wordbookId),
+      wordbookFilePath(targetWordbookId)
+    ])
+    return resultEntry
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+// --- DictCache ---
+
+export async function getDictCache(query: string): Promise<DictCacheRecord | undefined> {
+  const db = await getDB()
+  return db.get('dictCache', query.trim().toLowerCase())
+}
+
+export async function putDictCache(query: string, raw: unknown): Promise<void> {
+  try {
+    const db = await getDB()
+    await db.put('dictCache', {
+      query: query.trim().toLowerCase(),
+      fetchedAt: Date.now(),
+      raw
+    })
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+// --- Usage ---
+
+export async function getAllUsage(): Promise<UsageRecord[]> {
+  const db = await getDB()
+  return db.getAll('usage')
+}
+
+export async function getTodayUsageTotal(now = new Date()): Promise<number> {
+  const db = await getDB()
+  const today = formatDateYYYYMMDD(now)
+  const record = await db.get('usage', today)
+  if (!record) return 0
+  return Object.values(record.devices).reduce((sum, n) => sum + n, 0)
+}
+
+export async function incrementTodayUsage(now = new Date()): Promise<number> {
+  const local = await getDeviceLocal()
+  const today = formatDateYYYYMMDD(now)
+  try {
+    const db = await getDB()
+    const existing = (await db.get('usage', today)) ?? {
+      date: today,
+      devices: {}
+    }
+    const nextCount = (existing.devices[local.deviceId] ?? 0) + 1
+    const updated: UsageRecord = {
+      date: today,
+      devices: {
+        ...existing.devices,
+        [local.deviceId]: nextCount
+      }
+    }
+    await db.put('usage', updated)
+    await enqueueOutbox([PATH_USAGE])
+    return Object.values(updated.devices).reduce((sum, n) => sum + n, 0)
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+// --- Export / Import / Clear ---
+
+export async function exportAllDataBundle(): Promise<ExportBundle> {
+  const [wordbooks, entries, settings, usage] = await Promise.all([
+    getAllWordbooks(true),
+    getAllEntries(true),
+    getSyncedSettings(),
+    getAllUsage()
+  ])
+  return {
+    version: 1,
+    exportedAt: Date.now(),
+    wordbooks,
+    entries,
+    settings,
+    usage
+  }
+}
+
+export async function importDataBundle(bundle: ExportBundle): Promise<void> {
+  if (
+    !bundle ||
+    !Array.isArray(bundle.wordbooks) ||
+    !Array.isArray(bundle.entries) ||
+    !bundle.settings
+  ) {
+    throw new Error('导入文件格式不正确，请选择本工具导出的 JSON 备份文件。')
+  }
+
+  const [localWbs, localEntries, localSettings, localUsage] = await Promise.all([
+    getAllWordbooks(true),
+    getAllEntries(true),
+    getSyncedSettings(),
+    getAllUsage()
+  ])
+
+  const merged = mergeExportBundles(
+    {
+      wordbooks: localWbs,
+      entries: localEntries,
+      settings: localSettings,
+      usage: localUsage
+    },
+    {
+      wordbooks: bundle.wordbooks,
+      entries: bundle.entries,
+      settings: bundle.settings,
+      usage: Array.isArray(bundle.usage) ? bundle.usage : []
+    }
+  )
+
+  try {
+    const db = await getDB()
+    const tx = db.transaction(
+      ['wordbooks', 'entries', 'settings', 'usage'],
+      'readwrite'
+    )
+    await tx.objectStore('wordbooks').clear()
+    for (const wb of merged.wordbooks) {
+      await tx.objectStore('wordbooks').put(wb)
+    }
+    await tx.objectStore('entries').clear()
+    for (const entry of merged.entries) {
+      await tx.objectStore('entries').put(entry)
+    }
+    await tx.objectStore('settings').put(merged.settings, 'synced')
+    await tx.objectStore('usage').clear()
+    for (const u of merged.usage) {
+      await tx.objectStore('usage').put(u)
+    }
+    await tx.done
+
+    const affectedPaths = new Set<string>([
+      PATH_WORDBOOK_INDEX,
+      PATH_SETTINGS,
+      PATH_USAGE
+    ])
+    for (const wb of merged.wordbooks) {
+      affectedPaths.add(wordbookFilePath(wb.id))
+    }
+    await enqueueOutbox(Array.from(affectedPaths))
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}
+
+export async function clearAllLocalData(): Promise<void> {
+  try {
+    const db = await getDB()
+    const tx = db.transaction(
+      ['wordbooks', 'entries', 'settings', 'local', 'dictCache', 'usage', 'outbox'],
+      'readwrite'
+    )
+    await Promise.all([
+      tx.objectStore('wordbooks').clear(),
+      tx.objectStore('entries').clear(),
+      tx.objectStore('settings').clear(),
+      tx.objectStore('local').clear(),
+      tx.objectStore('dictCache').clear(),
+      tx.objectStore('usage').clear(),
+      tx.objectStore('outbox').clear()
+    ])
+    await tx.done
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+}

@@ -1,0 +1,578 @@
+import {
+  mergeEntries,
+  mergeSettings,
+  mergeUsage,
+  mergeWordbooks
+} from '../core/merge'
+import type {
+  DeviceLocal,
+  SyncStatusInfo,
+  SyncedSettings,
+  UsageFile,
+  WordbookDataFile,
+  WordbookIndexFile
+} from '../core/types'
+import { getDB } from '../storage/db'
+import {
+  clearOutboxIds,
+  getAllEntries,
+  getAllUsage,
+  getAllWordbooks,
+  getDeviceLocal,
+  getEntriesByWordbook,
+  getOutboxPaths,
+  getSyncedSettings,
+  onLocalMutation,
+  PATH_SETTINGS,
+  PATH_USAGE,
+  PATH_WORDBOOK_INDEX,
+  saveDeviceLocal,
+  wordbookFilePath
+} from '../storage/repo'
+import {
+  commitFilesBatch,
+  getBranchHead,
+  getRawFileContent,
+  getRecursiveTree,
+  GitHubApiError,
+  initializeEmptyRepo,
+  type FileCommitChange,
+  type GitHubConfig
+} from './github'
+
+const PUSH_DEBOUNCE_MS = 5_000
+const VISIBILITY_PULL_INTERVAL_MS = 5 * 60 * 1000
+const RETRY_BACKOFF_MS = [30_000, 120_000, 600_000]
+const MAX_CONFLICT_RETRIES = 3
+
+function isManagedPath(path: string): boolean {
+  if (
+    path === PATH_WORDBOOK_INDEX ||
+    path === PATH_SETTINGS ||
+    path === PATH_USAGE
+  ) {
+    return true
+  }
+  return /^wordbooks\/[^/]+\.json$/.test(path)
+}
+
+function isConfigured(local: DeviceLocal): boolean {
+  const { owner, repo, token } = local.github
+  return Boolean(owner.trim() && repo.trim() && token.trim())
+}
+
+function prettyJson(data: unknown): string {
+  return JSON.stringify(data, null, 2) + '\n'
+}
+
+type StatusListener = (status: SyncStatusInfo) => void
+type DataChangedListener = () => void
+
+class SyncEngine {
+  private status: SyncStatusInfo = {
+    kind: 'unconfigured',
+    pendingCount: 0,
+    lastSyncAt: 0
+  }
+  private statusListeners = new Set<StatusListener>()
+  private dataListeners = new Set<DataChangedListener>()
+  private debounceTimer: number | null = null
+  private retryTimer: number | null = null
+  private retryAttempt = 0
+  private inFlight: Promise<void> | null = null
+  private started = false
+
+  getStatus(): SyncStatusInfo {
+    return this.status
+  }
+
+  onStatusChange(fn: StatusListener): () => void {
+    this.statusListeners.add(fn)
+    fn(this.status)
+    return () => this.statusListeners.delete(fn)
+  }
+
+  onRemoteDataApplied(fn: DataChangedListener): () => void {
+    this.dataListeners.add(fn)
+    return () => this.dataListeners.delete(fn)
+  }
+
+  private setStatus(next: SyncStatusInfo): void {
+    this.status = next
+    for (const fn of this.statusListeners) {
+      fn(next)
+    }
+  }
+
+  private notifyDataChanged(): void {
+    for (const fn of this.dataListeners) {
+      fn()
+    }
+  }
+
+  async refreshStatus(): Promise<void> {
+    const [local, outbox] = await Promise.all([getDeviceLocal(), getOutboxPaths()])
+    const lastSyncAt = Math.max(local.lastPullAt, local.lastPushAt)
+    if (!isConfigured(local)) {
+      this.setStatus({
+        kind: 'unconfigured',
+        pendingCount: outbox.length,
+        lastSyncAt
+      })
+      return
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this.setStatus({
+        kind: 'offline',
+        pendingCount: outbox.length,
+        lastSyncAt
+      })
+      return
+    }
+    if (this.status.kind === 'error') {
+      this.setStatus({
+        ...this.status,
+        pendingCount: outbox.length,
+        lastSyncAt
+      })
+      return
+    }
+    this.setStatus({
+      kind: outbox.length > 0 ? 'pending' : 'synced',
+      pendingCount: outbox.length,
+      lastSyncAt
+    })
+  }
+
+  start(): void {
+    if (this.started) return
+    this.started = true
+
+    onLocalMutation(() => {
+      void this.scheduleDebouncedPush()
+    })
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.clearDebounce()
+          void this.pushIfNeeded()
+        } else if (document.visibilityState === 'visible') {
+          void this.pullIfStale()
+        }
+      })
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        this.clearRetryTimer()
+        this.retryAttempt = 0
+        void this.syncNow()
+      })
+      window.addEventListener('offline', () => {
+        void this.refreshStatus()
+      })
+    }
+
+    // Pull once on open
+    void this.syncNow()
+  }
+
+  private clearDebounce(): void {
+    if (this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer)
+      this.debounceTimer = null
+    }
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+  }
+
+  private async scheduleDebouncedPush(): Promise<void> {
+    await this.refreshStatus()
+    const local = await getDeviceLocal()
+    if (!isConfigured(local)) return
+    this.clearDebounce()
+    this.debounceTimer = window.setTimeout(() => {
+      this.debounceTimer = null
+      void this.pushIfNeeded()
+    }, PUSH_DEBOUNCE_MS)
+  }
+
+  private scheduleNetworkRetry(): void {
+    this.clearRetryTimer()
+    const delay =
+      RETRY_BACKOFF_MS[Math.min(this.retryAttempt, RETRY_BACKOFF_MS.length - 1)]
+    this.retryAttempt++
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null
+      void this.syncNow()
+    }, delay)
+  }
+
+  async pullIfStale(): Promise<void> {
+    const local = await getDeviceLocal()
+    if (!isConfigured(local)) return
+    if (Date.now() - local.lastPullAt > VISIBILITY_PULL_INTERVAL_MS) {
+      await this.syncNow()
+    }
+  }
+
+  async pushIfNeeded(): Promise<void> {
+    const outbox = await getOutboxPaths()
+    if (outbox.length === 0) return
+    await this.syncNow()
+  }
+
+  async syncNow(): Promise<void> {
+    if (this.inFlight) {
+      return this.inFlight
+    }
+    this.inFlight = this.runSyncCycle().finally(() => {
+      this.inFlight = null
+    })
+    return this.inFlight
+  }
+
+  private async runSyncCycle(): Promise<void> {
+    const local = await getDeviceLocal()
+    const outboxBefore = await getOutboxPaths()
+    if (!isConfigured(local)) {
+      this.setStatus({
+        kind: 'unconfigured',
+        pendingCount: outboxBefore.length,
+        lastSyncAt: Math.max(local.lastPullAt, local.lastPushAt)
+      })
+      return
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this.setStatus({
+        kind: 'offline',
+        pendingCount: outboxBefore.length,
+        lastSyncAt: Math.max(local.lastPullAt, local.lastPushAt)
+      })
+      return
+    }
+
+    this.setStatus({
+      kind: 'syncing',
+      pendingCount: outboxBefore.length,
+      lastSyncAt: Math.max(local.lastPullAt, local.lastPushAt)
+    })
+
+    const cfg: GitHubConfig = {
+      owner: local.github.owner.trim(),
+      repo: local.github.repo.trim(),
+      token: local.github.token.trim(),
+      branch: local.github.branch || 'main'
+    }
+
+    try {
+      await this.pullAndPushWithRetry(cfg)
+      this.retryAttempt = 0
+      this.clearRetryTimer()
+      const updatedLocal = await getDeviceLocal()
+      const remainingOutbox = await getOutboxPaths()
+      this.setStatus({
+        kind: remainingOutbox.length > 0 ? 'pending' : 'synced',
+        pendingCount: remainingOutbox.length,
+        lastSyncAt: Math.max(updatedLocal.lastPullAt, updatedLocal.lastPushAt)
+      })
+    } catch (err) {
+      const latestOutbox = await getOutboxPaths()
+      const latestLocal = await getDeviceLocal()
+      const lastSyncAt = Math.max(latestLocal.lastPullAt, latestLocal.lastPushAt)
+      if (err instanceof GitHubApiError) {
+        if (err.kind === 'network') {
+          this.scheduleNetworkRetry()
+          this.setStatus({
+            kind:
+              typeof navigator !== 'undefined' && !navigator.onLine
+                ? 'offline'
+                : 'error',
+            pendingCount: latestOutbox.length,
+            lastSyncAt,
+            errorMessage: err.message
+          })
+          return
+        }
+        // auth / notfound / other -> stop sync and report clearly
+        this.clearRetryTimer()
+        this.setStatus({
+          kind: 'error',
+          pendingCount: latestOutbox.length,
+          lastSyncAt,
+          errorMessage: err.message
+        })
+        return
+      }
+      this.setStatus({
+        kind: 'error',
+        pendingCount: latestOutbox.length,
+        lastSyncAt,
+        errorMessage: err instanceof Error ? err.message : '同步时发生未知错误。'
+      })
+    }
+  }
+
+  private async pullAndPushWithRetry(cfg: GitHubConfig): Promise<void> {
+    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+      let local = await getDeviceLocal()
+      let head = await getBranchHead(cfg)
+
+      // Handle empty repository initialization
+      if (head.emptyRepo) {
+        const wbs = await getAllWordbooks(true)
+        const initIndex: WordbookIndexFile = { wordbooks: wbs }
+        const shortId = local.deviceId.slice(0, 8)
+        const initRes = await initializeEmptyRepo(
+          cfg,
+          prettyJson(initIndex),
+          shortId
+        )
+        local = {
+          ...local,
+          syncedShas: {
+            ...local.syncedShas,
+            [PATH_WORDBOOK_INDEX]: initRes.blobSha
+          },
+          lastPushAt: Date.now()
+        }
+        await saveDeviceLocal(local)
+
+        // Enqueue all local data for initial full push
+        const allWbs = await getAllWordbooks(false)
+        const allPaths = [
+          PATH_SETTINGS,
+          PATH_USAGE,
+          ...allWbs.map((w) => wordbookFilePath(w.id))
+        ]
+        const headAfterInit = await getBranchHead(cfg)
+        if (headAfterInit.emptyRepo) {
+          throw new GitHubApiError(500, 'other', '初始化空仓库后仍无法读取分支。')
+        }
+        const treeAfterInit = await getRecursiveTree(cfg, headAfterInit.commitSha)
+        await this.pushPaths(
+          cfg,
+          local,
+          headAfterInit.commitSha,
+          treeAfterInit.treeSha,
+          treeAfterInit.blobShas,
+          allPaths,
+          []
+        )
+        return
+      }
+
+      // 1. Pull changed remote files
+      const tree = await getRecursiveTree(cfg, head.commitSha)
+      const changedRemotePaths = Object.entries(tree.blobShas)
+        .filter(([path, sha]) => isManagedPath(path) && local.syncedShas[path] !== sha)
+        .map(([path]) => path)
+
+      let dataChanged = false
+      if (changedRemotePaths.length > 0) {
+        await this.pullChangedFiles(cfg, changedRemotePaths, tree.blobShas)
+        dataChanged = true
+      }
+
+      local = await getDeviceLocal()
+      local.lastPullAt = Date.now()
+      await saveDeviceLocal(local)
+      if (dataChanged) {
+        this.notifyDataChanged()
+      }
+
+      // 2. Push pending outbox paths in a single batch commit
+      const outbox = await getOutboxPaths()
+      if (outbox.length === 0) {
+        return
+      }
+      const uniquePaths = Array.from(new Set(outbox.map((o) => o.path)))
+      const outboxIds = outbox.map((o) => o.id)
+
+      try {
+        await this.pushPaths(
+          cfg,
+          local,
+          head.commitSha,
+          tree.treeSha,
+          tree.blobShas,
+          uniquePaths,
+          outboxIds
+        )
+        return
+      } catch (err) {
+        if (err instanceof GitHubApiError && err.kind === 'conflict') {
+          // 422 non-fast-forward: retry pull -> merge -> push up to 3 times
+          if (attempt === MAX_CONFLICT_RETRIES - 1) {
+            throw new GitHubApiError(
+              422,
+              'conflict',
+              '连续多次遇到远端更新冲突，请点击「立即同步」重试。'
+            )
+          }
+          continue
+        }
+        throw err
+      }
+    }
+  }
+
+  private async pullChangedFiles(
+    cfg: GitHubConfig,
+    paths: string[],
+    remoteShas: Record<string, string>
+  ): Promise<void> {
+    const db = await getDB()
+    const now = Date.now()
+
+    for (const path of paths) {
+      const rawText = await getRawFileContent(cfg, path)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(rawText)
+      } catch {
+        continue
+      }
+
+      if (path === PATH_WORDBOOK_INDEX) {
+        const remoteFile = parsed as WordbookIndexFile
+        if (Array.isArray(remoteFile.wordbooks)) {
+          const localWbs = await getAllWordbooks(true)
+          const merged = mergeWordbooks(localWbs, remoteFile.wordbooks, now)
+          const tx = db.transaction('wordbooks', 'readwrite')
+          await tx.store.clear()
+          for (const wb of merged) {
+            await tx.store.put(wb)
+          }
+          await tx.done
+        }
+      } else if (path === PATH_SETTINGS) {
+        const remoteSettings = parsed as SyncedSettings
+        const localSettings = await getSyncedSettings()
+        const merged = mergeSettings(localSettings, remoteSettings)
+        await db.put('settings', merged, 'synced')
+      } else if (path === PATH_USAGE) {
+        const remoteUsage = parsed as UsageFile
+        if (Array.isArray(remoteUsage.days)) {
+          const localUsage = await getAllUsage()
+          const merged = mergeUsage(localUsage, remoteUsage.days, now)
+          const tx = db.transaction('usage', 'readwrite')
+          await tx.store.clear()
+          for (const u of merged) {
+            await tx.store.put(u)
+          }
+          await tx.done
+        }
+      } else if (path.startsWith('wordbooks/') && path.endsWith('.json')) {
+        const remoteWbFile = parsed as WordbookDataFile
+        if (
+          typeof remoteWbFile.wordbookId === 'string' &&
+          Array.isArray(remoteWbFile.entries)
+        ) {
+          const localEntries = await getEntriesByWordbook(
+            remoteWbFile.wordbookId,
+            true
+          )
+          const merged = mergeEntries(localEntries, remoteWbFile.entries, now)
+          const tx = db.transaction('entries', 'readwrite')
+          // Remove stale entries for this wordbookId that expired tombstone cleanup
+          for (const old of localEntries) {
+            await tx.store.delete(old.id)
+          }
+          for (const entry of merged) {
+            await tx.store.put(entry)
+          }
+          await tx.done
+        }
+      }
+
+      const local = await getDeviceLocal()
+      local.syncedShas[path] = remoteShas[path]
+      await saveDeviceLocal(local)
+    }
+  }
+
+  private async pushPaths(
+    cfg: GitHubConfig,
+    local: DeviceLocal,
+    parentCommitSha: string,
+    baseTreeSha: string,
+    remoteShas: Record<string, string>,
+    paths: string[],
+    outboxIdsToClear: number[]
+  ): Promise<void> {
+    const changes: FileCommitChange[] = []
+    const summaryLabels: string[] = []
+    const allWordbooks = await getAllWordbooks(true)
+    const wbMap = new Map(allWordbooks.map((w) => [w.id, w]))
+
+    for (const path of paths) {
+      if (path === PATH_WORDBOOK_INDEX) {
+        const payload: WordbookIndexFile = { wordbooks: allWordbooks }
+        changes.push({ path, content: prettyJson(payload) })
+        summaryLabels.push('index')
+      } else if (path === PATH_SETTINGS) {
+        const settings = await getSyncedSettings()
+        changes.push({ path, content: prettyJson(settings) })
+        summaryLabels.push('settings')
+      } else if (path === PATH_USAGE) {
+        const usage = await getAllUsage()
+        const merged = mergeUsage(usage, [], Date.now())
+        const payload: UsageFile = { days: merged }
+        changes.push({ path, content: prettyJson(payload) })
+        summaryLabels.push('usage')
+      } else if (path.startsWith('wordbooks/') && path.endsWith('.json')) {
+        const wbId = path.slice('wordbooks/'.length, -'.json'.length)
+        const wb = wbMap.get(wbId)
+        if (!wb || wb.deleted) {
+          // Delete wordbook JSON file on remote if it exists
+          if (remoteShas[path]) {
+            changes.push({ path, content: null })
+            summaryLabels.push(`delete-${wbId.slice(0, 6)}`)
+          }
+        } else {
+          const entries = await getEntriesByWordbook(wbId, true)
+          const payload: WordbookDataFile = { wordbookId: wbId, entries }
+          changes.push({ path, content: prettyJson(payload) })
+          summaryLabels.push(`wordbook-${wbId.slice(0, 6)}`)
+        }
+      }
+    }
+
+    if (changes.length === 0) {
+      await clearOutboxIds(outboxIdsToClear)
+      return
+    }
+
+    const shortId = local.deviceId.slice(0, 8)
+    const message = `sync: ${summaryLabels.join(', ')} (device ${shortId})`
+    const commitRes = await commitFilesBatch(
+      cfg,
+      parentCommitSha,
+      baseTreeSha,
+      changes,
+      message
+    )
+
+    const updatedLocal = await getDeviceLocal()
+    for (const [path, sha] of Object.entries(commitRes.newBlobShas)) {
+      if (sha === null) {
+        delete updatedLocal.syncedShas[path]
+      } else {
+        updatedLocal.syncedShas[path] = sha
+      }
+    }
+    updatedLocal.lastPushAt = Date.now()
+    await saveDeviceLocal(updatedLocal)
+    await clearOutboxIds(outboxIdsToClear)
+  }
+}
+
+export const syncEngine = new SyncEngine()
