@@ -130,6 +130,7 @@ export interface DeviceLocal {
   syncedShas: Record<string, string>
   lastPullAt: number
   lastPushAt: number
+  mwQuotaBlockedDate?: string
 }
 
 export interface UsageRecord {

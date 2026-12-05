@@ -26,7 +26,7 @@ import {
   PATH_SETTINGS,
   PATH_USAGE,
   PATH_WORDBOOK_INDEX,
-  saveDeviceLocal,
+  updateDeviceLocal,
   wordbookFilePath
 } from '../storage/repo'
 import {
@@ -357,15 +357,10 @@ class SyncEngine {
           prettyJson(initIndex),
           shortId
         )
-        local = {
-          ...local,
-          syncedShas: {
-            ...local.syncedShas,
-            [PATH_WORDBOOK_INDEX]: initRes.blobSha
-          },
-          lastPushAt: Date.now()
-        }
-        await saveDeviceLocal(local)
+        local = await updateDeviceLocal((current) => {
+          current.syncedShas[PATH_WORDBOOK_INDEX] = initRes.blobSha
+          current.lastPushAt = Date.now()
+        })
         const indexIds = initialOutbox
           .filter((item) => item.path === PATH_WORDBOOK_INDEX)
           .map((item) => item.id)
@@ -405,9 +400,9 @@ class SyncEngine {
         dataChanged = true
       }
 
-      local = await getDeviceLocal()
-      local.lastPullAt = Date.now()
-      await saveDeviceLocal(local)
+      local = await updateDeviceLocal((current) => {
+        current.lastPullAt = Date.now()
+      })
       if (dataChanged) {
         this.notifyDataChanged()
       }
@@ -517,9 +512,9 @@ class SyncEngine {
         }
       }
 
-      const local = await getDeviceLocal()
-      local.syncedShas[path] = remoteShas[path]
-      await saveDeviceLocal(local)
+      await updateDeviceLocal((current) => {
+        current.syncedShas[path] = remoteShas[path]
+      })
     }
   }
 
@@ -585,16 +580,16 @@ class SyncEngine {
       message
     )
 
-    const updatedLocal = await getDeviceLocal()
-    for (const [path, sha] of Object.entries(commitRes.newBlobShas)) {
-      if (sha === null) {
-        delete updatedLocal.syncedShas[path]
-      } else {
-        updatedLocal.syncedShas[path] = sha
+    await updateDeviceLocal((current) => {
+      for (const [path, sha] of Object.entries(commitRes.newBlobShas)) {
+        if (sha === null) {
+          delete current.syncedShas[path]
+        } else {
+          current.syncedShas[path] = sha
+        }
       }
-    }
-    updatedLocal.lastPushAt = Date.now()
-    await saveDeviceLocal(updatedLocal)
+      current.lastPushAt = Date.now()
+    })
     await clearOutboxIds(outboxIdsToClear)
   }
 }

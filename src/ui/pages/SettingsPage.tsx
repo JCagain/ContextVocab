@@ -17,8 +17,8 @@ import {
   exportAllDataBundle,
   getDeviceLocal,
   importDataBundle,
-  saveDeviceLocal,
-  saveSyncedSettings
+  saveSyncedSettings,
+  updateDeviceLocal
 } from '../../storage/repo'
 import { syncEngine } from '../../sync/engine'
 import { testGitHubConnection } from '../../sync/github'
@@ -121,8 +121,9 @@ export function SettingsPage() {
           github.branch = defaultBranch
         }
       }
-      const local = await getDeviceLocal()
-      await saveDeviceLocal({ ...local, github })
+      await updateDeviceLocal((local) => {
+        local.github = github
+      })
       await syncEngine.refreshStatus()
       if (action === 'test') {
         setBranch(github.branch)

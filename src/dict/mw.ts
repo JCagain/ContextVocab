@@ -4,11 +4,14 @@ import {
   type DictData,
   type DictItem
 } from '../core/types'
+import { formatDateYYYYMMDD } from '../core/merge'
 import {
+  getDeviceLocal,
   getDictCache,
   getTodayUsageTotal,
   incrementTodayUsage,
-  putDictCache
+  putDictCache,
+  updateDeviceLocal
 } from '../storage/repo'
 
 const MW_LEARNERS_ENDPOINT =
@@ -268,6 +271,19 @@ export type LookupOutcome =
       message: string
     }
 
+const serverLimitForToday: LookupOutcome = {
+  kind: 'error',
+  reason: 'quota_exceeded',
+  message: '韦氏词典今日额度已用完。请明天再试，或先「直接保存（待补查）」。'
+}
+
+async function recordServerLimit(): Promise<void> {
+  const today = formatDateYYYYMMDD(new Date())
+  await updateDeviceLocal((local) => {
+    local.mwQuotaBlockedDate = today
+  })
+}
+
 export async function lookupMerriamWebster(
   rawQuery: string,
   mwKey: string
@@ -309,6 +325,11 @@ export async function lookupMerriamWebster(
   }
 
   // 2. Validate key, network, quota
+  const local = await getDeviceLocal()
+  if (local.mwQuotaBlockedDate === formatDateYYYYMMDD(new Date())) {
+    return serverLimitForToday
+  }
+
   const trimmedKey = mwKey.trim()
   if (!trimmedKey) {
     return {
@@ -331,8 +352,12 @@ export async function lookupMerriamWebster(
     trimmedKey
   )}`
 
-  const { counted, todayTotal } = await incrementTodayUsage()
-  if (!counted) {
+  const usage = await incrementTodayUsage()
+  if (usage.kind === 'server_limit') {
+    return serverLimitForToday
+  }
+  const { todayTotal } = usage
+  if (usage.kind === 'local_limit') {
     return {
       kind: 'error',
       reason: 'quota_exceeded',
@@ -360,6 +385,7 @@ export async function lookupMerriamWebster(
   }
 
   if (response.status === 429) {
+    await recordServerLimit()
     return {
       kind: 'error',
       reason: 'quota_exceeded',
@@ -389,6 +415,7 @@ export async function lookupMerriamWebster(
       }
     }
     if (lower.includes('limit') || lower.includes('quota')) {
+      await recordServerLimit()
       return {
         kind: 'error',
         reason: 'quota_exceeded',

@@ -87,30 +87,29 @@ export async function clearOutboxIds(ids: number[]): Promise<void> {
 
 // --- DeviceLocal ---
 
-export async function getDeviceLocal(): Promise<DeviceLocal> {
-  const db = await getDB()
-  const existing = await db.get('local', 'device')
-  if (existing) return existing
-  const fresh: DeviceLocal = {
+function createDeviceLocal(): DeviceLocal {
+  return {
     deviceId: crypto.randomUUID(),
     github: { owner: '', repo: '', token: '', branch: 'main' },
     syncedShas: {},
     lastPullAt: 0,
     lastPushAt: 0
   }
-  try {
-    await db.put('local', fresh, 'device')
-  } catch (err) {
-    notifyIfStorageFatal(err)
-    throw err
-  }
-  return fresh
 }
 
-export async function saveDeviceLocal(local: DeviceLocal): Promise<void> {
+export async function getDeviceLocal(): Promise<DeviceLocal> {
+  const db = await getDB()
+  return (await db.get('local', 'device')) ?? updateDeviceLocal()
+}
+
+export async function updateDeviceLocal(update?: (local: DeviceLocal) => void): Promise<DeviceLocal> {
   try {
     const db = await getDB()
-    await db.put('local', local, 'device')
+    const tx = db.transaction('local', 'readwrite')
+    const local = (await tx.store.get('device')) ?? createDeviceLocal()
+    update?.(local)
+    await Promise.all([tx.done, tx.store.put(local, 'device')])
+    return local
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err
@@ -531,15 +530,23 @@ export async function getTodayUsageTotal(now = new Date()): Promise<number> {
   return totalUsage(await db.get('usage', today))
 }
 
-export async function incrementTodayUsage(now = new Date()): Promise<{
-  counted: boolean
-  todayTotal: number
-}> {
-  const local = await getDeviceLocal()
+export async function incrementTodayUsage(now = new Date()): Promise<
+  { kind: 'counted' | 'local_limit'; todayTotal: number } | { kind: 'server_limit' }
+> {
   const today = formatDateYYYYMMDD(now)
   try {
     const db = await getDB()
-    const tx = db.transaction(['usage', 'outbox'], 'readwrite')
+    const tx = db.transaction(['local', 'usage', 'outbox'], 'readwrite')
+    const localStore = tx.objectStore('local')
+    let local = await localStore.get('device')
+    if (!local) {
+      local = createDeviceLocal()
+      await localStore.put(local, 'device')
+    }
+    if (local.mwQuotaBlockedDate === today) {
+      await tx.done
+      return { kind: 'server_limit' }
+    }
     const usage = tx.objectStore('usage')
     const existing = (await usage.get(today)) ?? {
       date: today,
@@ -548,7 +555,7 @@ export async function incrementTodayUsage(now = new Date()): Promise<{
     const todayTotal = totalUsage(existing)
     if (todayTotal >= DAILY_MW_HARD_LIMIT) {
       await tx.done
-      return { counted: false, todayTotal }
+      return { kind: 'local_limit', todayTotal }
     }
     const nextCount = (existing.devices[local.deviceId] ?? 0) + 1
     const updated: UsageRecord = {
@@ -564,7 +571,7 @@ export async function incrementTodayUsage(now = new Date()): Promise<{
       replaceOutboxRecords(tx.objectStore('outbox'), new Set([PATH_USAGE]))
     ])
     emitMutation([PATH_USAGE])
-    return { counted: true, todayTotal: todayTotal + 1 }
+    return { kind: 'counted', todayTotal: todayTotal + 1 }
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err
