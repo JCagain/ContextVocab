@@ -15,7 +15,6 @@ import type {
 import { getDB } from '../storage/db'
 import {
   clearOutboxIds,
-  getAllEntries,
   getAllUsage,
   getAllWordbooks,
   getDeviceLocal,

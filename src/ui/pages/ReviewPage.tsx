@@ -620,7 +620,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                       style="flex: 1; min-width: 120px"
                       autoCapitalize="off"
                       autoCorrect="off"
-                      spellCheck={false}
+                      spellcheck={false}
                       autoComplete="off"
                       placeholder={
                         answerParts.length > 1

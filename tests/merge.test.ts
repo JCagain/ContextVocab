@@ -11,6 +11,7 @@ import {
   TOMBSTONE_TTL_MS,
   type Entry,
   type Occurrence,
+  type UsageRecord,
   type WordbookMeta
 } from '../src/core/types'
 
@@ -169,12 +170,12 @@ describe('merge rules', () => {
 
   it('merges usage taking max per device per day and keeps only recent 7 days', () => {
     const now = new Date('2026-12-02T12:00:00Z').getTime()
-    const local = [
+    const local: UsageRecord[] = [
       { date: '2026-11-20', devices: { d1: 50 } },
       { date: '2026-12-01', devices: { d1: 120, d2: 10 } },
       { date: '2026-12-02', devices: { d1: 30 } }
     ]
-    const remote = [
+    const remote: UsageRecord[] = [
       { date: '2026-12-01', devices: { d1: 100, d2: 45 } },
       { date: '2026-12-02', devices: { d2: 20 } }
     ]
