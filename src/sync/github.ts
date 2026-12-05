@@ -86,19 +86,23 @@ export async function testGitHubConnection(
   owner: string,
   repo: string,
   token: string
-): Promise<{ defaultBranch: string; isPrivate: boolean }> {
+): Promise<{ defaultBranch: string }> {
   const res = await ghFetch(
     `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-    token
+    token,
+    { cache: 'no-store' }
   )
   if (!res.ok) {
     throwForStatus(res.status, '测试连接')
   }
-  const data = (await res.json()) as { default_branch?: string; private?: boolean }
-  return {
-    defaultBranch: data.default_branch || 'main',
-    isPrivate: Boolean(data.private)
+  const data = (await res.json()) as { default_branch?: string; private?: boolean } | null
+  if (data?.private !== true) {
+    const reason = data?.private === false
+      ? '目标 GitHub 仓库是公开仓库，无法用于同步。'
+      : '无法确认目标 GitHub 仓库为私有仓库。'
+    throw new GitHubApiError(res.status, 'other', `${reason}请改选私有仓库后重试。`)
   }
+  return { defaultBranch: data.default_branch || 'main' }
 }
 
 export async function getBranchHead(

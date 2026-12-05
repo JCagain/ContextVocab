@@ -35,6 +35,7 @@ import {
   getRecursiveTree,
   GitHubApiError,
   initializeEmptyRepo,
+  testGitHubConnection,
   type FileCommitChange,
   type GitHubConfig
 } from './github'
@@ -272,6 +273,7 @@ class SyncEngine {
     }
 
     try {
+      await testGitHubConnection(cfg.owner, cfg.repo, cfg.token)
       await this.pullAndPushWithRetry(cfg)
       this.retryAttempt = 0
       this.clearRetryTimer()

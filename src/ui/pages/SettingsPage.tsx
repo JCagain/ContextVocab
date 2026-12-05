@@ -55,7 +55,7 @@ export function SettingsPage() {
   const [repo, setRepo] = useState('')
   const [token, setToken] = useState('')
   const [branch, setBranch] = useState('main')
-  const [testingConn, setTestingConn] = useState(false)
+  const [githubAction, setGithubAction] = useState<'test' | 'save' | null>(null)
   const [connMsg, setConnMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   // Dict
@@ -100,59 +100,43 @@ export function SettingsPage() {
     setMaxWidth(settings.appearance.maxWidth || DEFAULT_MAX_WIDTH)
   }, [settings])
 
-  const handleSaveGithub = async () => {
-    const local = await getDeviceLocal()
-    await saveDeviceLocal({
-      ...local,
-      github: {
-        owner: owner.trim(),
-        repo: repo.trim(),
-        token: token.trim(),
-        branch: branch.trim() || 'main'
-      }
-    })
-    await syncEngine.refreshStatus()
-    showToast('已保存本机 GitHub 同步配置。')
-  }
-
-  const handleTestConnection = async () => {
-    if (!owner.trim() || !repo.trim() || !token.trim()) {
+  const handleGithubConfig = async (action: 'test' | 'save') => {
+    const github = {
+      owner: owner.trim(),
+      repo: repo.trim(),
+      token: token.trim(),
+      branch: branch.trim() || 'main'
+    }
+    const complete = github.owner && github.repo && github.token
+    if (action === 'test' && !complete) {
       setConnMsg({ ok: false, text: '请先填写 owner、repo 与 Fine-grained PAT。' })
       return
     }
-    setTestingConn(true)
+    setGithubAction(action)
     setConnMsg(null)
     try {
-      const res = await testGitHubConnection(
-        owner.trim(),
-        repo.trim(),
-        token.trim()
-      )
-      setBranch(res.defaultBranch)
-      const local = await getDeviceLocal()
-      await saveDeviceLocal({
-        ...local,
-        github: {
-          owner: owner.trim(),
-          repo: repo.trim(),
-          token: token.trim(),
-          branch: res.defaultBranch
+      if (complete) {
+        const { defaultBranch } = await testGitHubConnection(github.owner, github.repo, github.token)
+        if (action === 'test') {
+          github.branch = defaultBranch
         }
-      })
+      }
+      const local = await getDeviceLocal()
+      await saveDeviceLocal({ ...local, github })
       await syncEngine.refreshStatus()
-      setConnMsg({
-        ok: true,
-        text: `连接成功！已读取默认分支：${res.defaultBranch}${
-          res.isPrivate ? '（私有仓库）' : '（注意：当前为公开仓库，建议改为私有）'
-        }`
-      })
+      if (action === 'test') {
+        setBranch(github.branch)
+        setConnMsg({ ok: true, text: `连接成功！已读取默认分支：${github.branch}（私有仓库）` })
+      } else {
+        showToast('已保存本机 GitHub 同步配置。')
+      }
     } catch (err) {
       setConnMsg({
         ok: false,
-        text: err instanceof Error ? err.message : '测试连接失败。'
+        text: err instanceof Error ? err.message : 'GitHub 同步配置验证或保存失败。'
       })
     } finally {
-      setTestingConn(false)
+      setGithubAction(null)
     }
   }
 
@@ -344,15 +328,16 @@ export function SettingsPage() {
           <button
             type="button"
             class="btn"
-            disabled={testingConn}
-            onClick={() => void handleTestConnection()}
+            disabled={githubAction !== null}
+            onClick={() => void handleGithubConfig('test')}
           >
-            {testingConn ? '测试中…' : '测试连接'}
+            {githubAction === 'test' ? '测试中…' : '测试连接'}
           </button>
           <button
             type="button"
             class="btn"
-            onClick={() => void handleSaveGithub()}
+            disabled={githubAction !== null}
+            onClick={() => void handleGithubConfig('save')}
           >
             保存配置
           </button>
