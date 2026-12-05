@@ -118,15 +118,16 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
       showToast('条目键不能为空。')
       return
     }
-    if (clean === entry.key) {
-      setEditingKey(false)
-      return
-    }
     const matches = (await getEntriesByWordbookAndKey(entry.wordbookId, clean)).filter(
       (m) => m.id !== entry.id
     )
     if (matches.length > 0) {
       setKeyConflictTargets(matches)
+      return
+    }
+    setKeyConflictTargets([])
+    if (clean === entry.key) {
+      setEditingKey(false)
       return
     }
     const updated: Entry = {
@@ -143,6 +144,11 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
 
   const handleKeepIndependentKey = async () => {
     const clean = keyInput.trim().toLowerCase()
+    if (clean === entry.key) {
+      setKeyConflictTargets([])
+      setEditingKey(false)
+      return
+    }
     const updated: Entry = {
       ...entry,
       key: clean,
