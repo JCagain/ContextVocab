@@ -15,6 +15,7 @@ import type {
 import { getDB } from '../storage/db'
 import {
   clearOutboxIds,
+  enqueueOutbox,
   getAllUsage,
   getAllWordbooks,
   getDeviceLocal,
@@ -232,13 +233,21 @@ class SyncEngine {
     if (this.inFlight) {
       return this.inFlight
     }
-    this.inFlight = this.runSyncCycle().finally(() => {
-      this.inFlight = null
-    })
+    this.inFlight = (async () => {
+      let hasPending: boolean
+      try {
+        hasPending = await this.runSyncCycle()
+      } finally {
+        this.inFlight = null
+      }
+      if (hasPending && this.debounceTimer === null) {
+        await this.scheduleDebouncedPush()
+      }
+    })()
     return this.inFlight
   }
 
-  private async runSyncCycle(): Promise<void> {
+  private async runSyncCycle(): Promise<boolean> {
     const local = await getDeviceLocal()
     const outboxBefore = await getOutboxPaths()
     if (!isConfigured(local)) {
@@ -247,7 +256,7 @@ class SyncEngine {
         pendingCount: outboxBefore.length,
         lastSyncAt: Math.max(local.lastPullAt, local.lastPushAt)
       })
-      return
+      return false
     }
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -256,7 +265,7 @@ class SyncEngine {
         pendingCount: outboxBefore.length,
         lastSyncAt: Math.max(local.lastPullAt, local.lastPushAt)
       })
-      return
+      return false
     }
 
     this.setStatus({
@@ -284,10 +293,12 @@ class SyncEngine {
         pendingCount: remainingOutbox.length,
         lastSyncAt: Math.max(updatedLocal.lastPullAt, updatedLocal.lastPushAt)
       })
+      return remainingOutbox.length > 0
     } catch (err) {
       const latestOutbox = await getOutboxPaths()
       const latestLocal = await getDeviceLocal()
       const lastSyncAt = Math.max(latestLocal.lastPullAt, latestLocal.lastPushAt)
+      this.clearDebounce()
       if (err instanceof GitHubApiError) {
         if (err.kind === 'network') {
           this.scheduleNetworkRetry()
@@ -300,7 +311,7 @@ class SyncEngine {
             lastSyncAt,
             errorMessage: err.message
           })
-          return
+          return false
         }
         // auth / notfound / other -> stop sync and report clearly
         this.clearRetryTimer()
@@ -310,7 +321,7 @@ class SyncEngine {
           lastSyncAt,
           errorMessage: err.message
         })
-        return
+        return false
       }
       this.setStatus({
         kind: 'error',
@@ -318,6 +329,7 @@ class SyncEngine {
         lastSyncAt,
         errorMessage: err instanceof Error ? err.message : '同步时发生未知错误。'
       })
+      return false
     }
   }
 
@@ -328,7 +340,16 @@ class SyncEngine {
 
       // Handle empty repository initialization
       if (head.emptyRepo) {
+        const initialOutbox = await getOutboxPaths()
         const wbs = await getAllWordbooks(true)
+        const allPaths = [
+          PATH_SETTINGS,
+          PATH_USAGE,
+          ...wbs.filter((wb) => !wb.deleted).map((wb) => wordbookFilePath(wb.id))
+        ]
+        const alreadyPending = new Set(initialOutbox.map((item) => item.path))
+        // Keep the initial batch queued if the index succeeds but the batch fails.
+        await enqueueOutbox(allPaths.filter((path) => !alreadyPending.has(path)))
         const initIndex: WordbookIndexFile = { wordbooks: wbs }
         const shortId = local.deviceId.slice(0, 8)
         const initRes = await initializeEmptyRepo(
@@ -345,19 +366,21 @@ class SyncEngine {
           lastPushAt: Date.now()
         }
         await saveDeviceLocal(local)
+        const indexIds = initialOutbox
+          .filter((item) => item.path === PATH_WORDBOOK_INDEX)
+          .map((item) => item.id)
+        await clearOutboxIds(indexIds)
 
-        // Enqueue all local data for initial full push
-        const allWbs = await getAllWordbooks(false)
-        const allPaths = [
-          PATH_SETTINGS,
-          PATH_USAGE,
-          ...allWbs.map((w) => wordbookFilePath(w.id))
-        ]
         const headAfterInit = await getBranchHead(cfg)
         if (headAfterInit.emptyRepo) {
           throw new GitHubApiError(500, 'other', '初始化空仓库后仍无法读取分支。')
         }
         const treeAfterInit = await getRecursiveTree(cfg, headAfterInit.commitSha)
+        const batchPaths = new Set(allPaths)
+        const batchOutbox = await getOutboxPaths()
+        const batchIds = batchOutbox
+          .filter((item) => batchPaths.has(item.path))
+          .map((item) => item.id)
         await this.pushPaths(
           cfg,
           local,
@@ -365,7 +388,7 @@ class SyncEngine {
           treeAfterInit.treeSha,
           treeAfterInit.blobShas,
           allPaths,
-          []
+          batchIds
         )
         return
       }

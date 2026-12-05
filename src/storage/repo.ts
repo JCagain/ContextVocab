@@ -35,20 +35,22 @@ export const PATH_USAGE = 'usage.json'
 
 export async function enqueueOutbox(paths: string[]): Promise<void> {
   if (paths.length === 0) return
+  const changedPaths = new Set(paths)
   try {
     const db = await getDB()
     const tx = db.transaction('outbox', 'readwrite')
     const existing = await tx.store.getAll()
-    const existingPaths = new Set(existing.map((r) => r.path))
     const now = Date.now()
-    for (const p of paths) {
-      if (!existingPaths.has(p)) {
-        await tx.store.add({ path: p, createdAt: now })
-        existingPaths.add(p)
+    for (const record of existing) {
+      if (record.id !== undefined && changedPaths.has(record.path)) {
+        await tx.store.delete(record.id)
       }
     }
+    for (const path of changedPaths) {
+      await tx.store.add({ path, createdAt: now })
+    }
     await tx.done
-    emitMutation(paths)
+    emitMutation([...changedPaths])
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err
