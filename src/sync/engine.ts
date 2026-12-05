@@ -485,9 +485,9 @@ class SyncEngine {
       } else if (path === PATH_USAGE) {
         const remoteUsage = parsed as UsageFile
         if (Array.isArray(remoteUsage.days)) {
-          const localUsage = await getAllUsage()
-          const merged = mergeUsage(localUsage, remoteUsage.days, now)
           const tx = db.transaction('usage', 'readwrite')
+          const localUsage = await tx.store.getAll()
+          const merged = mergeUsage(localUsage, remoteUsage.days, now)
           await tx.store.clear()
           for (const u of merged) {
             await tx.store.put(u)

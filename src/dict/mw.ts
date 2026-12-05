@@ -327,18 +327,18 @@ export async function lookupMerriamWebster(
     }
   }
 
-  const currentTotal = await getTodayUsageTotal()
-  if (currentTotal >= DAILY_MW_HARD_LIMIT) {
-    return {
-      kind: 'error',
-      reason: 'quota_exceeded',
-      message: `今日韦氏 API 查询额度已达上限（${currentTotal}/${DAILY_MW_HARD_LIMIT}）。请明天再试，或先「直接保存（待补查）」。`
-    }
-  }
-
   const url = `${MW_LEARNERS_ENDPOINT}/${encodeURIComponent(query)}?key=${encodeURIComponent(
     trimmedKey
   )}`
+
+  const { counted, todayTotal } = await incrementTodayUsage()
+  if (!counted) {
+    return {
+      kind: 'error',
+      reason: 'quota_exceeded',
+      message: `今日韦氏 API 查询额度已达上限（${todayTotal}/${DAILY_MW_HARD_LIMIT}）。请明天再试，或先「直接保存（待补查）」。`
+    }
+  }
 
   let response: Response
   try {
@@ -402,11 +402,8 @@ export async function lookupMerriamWebster(
     }
   }
 
-  // Count quota on actual request & cache response
-  const todayTotal = await incrementTodayUsage()
   await putDictCache(query, rawJson)
-  const quotaWarning =
-    currentTotal < DAILY_MW_WARN_LIMIT && todayTotal >= DAILY_MW_WARN_LIMIT
+  const quotaWarning = todayTotal === DAILY_MW_WARN_LIMIT
 
   const parsed = parseMwResponse(query, rawJson, Date.now())
   if (parsed.kind === 'ok') {

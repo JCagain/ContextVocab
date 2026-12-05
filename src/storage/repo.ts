@@ -1,5 +1,7 @@
+import type { IDBPObjectStore } from 'idb'
 import {
   createDefaultSettings,
+  DAILY_MW_HARD_LIMIT,
   type DeviceLocal,
   type Entry,
   type ExportBundle,
@@ -9,7 +11,7 @@ import {
   type WordbookMeta
 } from '../core/types'
 import { formatDateYYYYMMDD, mergeExportBundles } from '../core/merge'
-import { getDB, notifyIfStorageFatal, type DictCacheRecord } from './db'
+import { getDB, notifyIfStorageFatal, type ContextVocabDB, type DictCacheRecord } from './db'
 
 type MutationListener = (paths: string[]) => void
 const mutationListeners = new Set<MutationListener>()
@@ -33,23 +35,31 @@ export const PATH_WORDBOOK_INDEX = 'wordbooks/index.json'
 export const PATH_SETTINGS = 'settings.json'
 export const PATH_USAGE = 'usage.json'
 
+type WritableOutbox = Pick<
+  IDBPObjectStore<ContextVocabDB, ['outbox'], 'outbox', 'readwrite'>,
+  'getAll' | 'delete' | 'add'
+>
+
+async function replaceOutboxRecords(store: WritableOutbox, paths: ReadonlySet<string>): Promise<void> {
+  const existing = await store.getAll()
+  const now = Date.now()
+  for (const record of existing) {
+    if (record.id !== undefined && paths.has(record.path)) {
+      await store.delete(record.id)
+    }
+  }
+  for (const path of paths) {
+    await store.add({ path, createdAt: now })
+  }
+}
+
 export async function enqueueOutbox(paths: string[]): Promise<void> {
   if (paths.length === 0) return
   const changedPaths = new Set(paths)
   try {
     const db = await getDB()
     const tx = db.transaction('outbox', 'readwrite')
-    const existing = await tx.store.getAll()
-    const now = Date.now()
-    for (const record of existing) {
-      if (record.id !== undefined && changedPaths.has(record.path)) {
-        await tx.store.delete(record.id)
-      }
-    }
-    for (const path of changedPaths) {
-      await tx.store.add({ path, createdAt: now })
-    }
-    await tx.done
+    await Promise.all([tx.done, replaceOutboxRecords(tx.store, changedPaths)])
     emitMutation([...changedPaths])
   } catch (err) {
     notifyIfStorageFatal(err)
@@ -511,22 +521,34 @@ export async function getAllUsage(): Promise<UsageRecord[]> {
   return db.getAll('usage')
 }
 
+function totalUsage(record?: UsageRecord): number {
+  return Object.values(record?.devices ?? {}).reduce((sum, n) => sum + n, 0)
+}
+
 export async function getTodayUsageTotal(now = new Date()): Promise<number> {
   const db = await getDB()
   const today = formatDateYYYYMMDD(now)
-  const record = await db.get('usage', today)
-  if (!record) return 0
-  return Object.values(record.devices).reduce((sum, n) => sum + n, 0)
+  return totalUsage(await db.get('usage', today))
 }
 
-export async function incrementTodayUsage(now = new Date()): Promise<number> {
+export async function incrementTodayUsage(now = new Date()): Promise<{
+  counted: boolean
+  todayTotal: number
+}> {
   const local = await getDeviceLocal()
   const today = formatDateYYYYMMDD(now)
   try {
     const db = await getDB()
-    const existing = (await db.get('usage', today)) ?? {
+    const tx = db.transaction(['usage', 'outbox'], 'readwrite')
+    const usage = tx.objectStore('usage')
+    const existing = (await usage.get(today)) ?? {
       date: today,
       devices: {}
+    }
+    const todayTotal = totalUsage(existing)
+    if (todayTotal >= DAILY_MW_HARD_LIMIT) {
+      await tx.done
+      return { counted: false, todayTotal }
     }
     const nextCount = (existing.devices[local.deviceId] ?? 0) + 1
     const updated: UsageRecord = {
@@ -536,9 +558,13 @@ export async function incrementTodayUsage(now = new Date()): Promise<number> {
         [local.deviceId]: nextCount
       }
     }
-    await db.put('usage', updated)
-    await enqueueOutbox([PATH_USAGE])
-    return Object.values(updated.devices).reduce((sum, n) => sum + n, 0)
+    await Promise.all([
+      tx.done,
+      usage.put(updated),
+      replaceOutboxRecords(tx.objectStore('outbox'), new Set([PATH_USAGE]))
+    ])
+    emitMutation([PATH_USAGE])
+    return { counted: true, todayTotal: todayTotal + 1 }
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err
