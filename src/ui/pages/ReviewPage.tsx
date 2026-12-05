@@ -26,8 +26,6 @@ interface ReviewPageProps {
   initialWordbookId?: string
 }
 
-const SESSION_REINSERT_WINDOW_MS = 15 * 60 * 1000
-
 export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
@@ -51,6 +49,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
   const [spellingResult, setSpellingResult] = useState<SpellingCheckResult | null>(null)
 
   const lastOccMapRef = useRef<Map<string, string>>(new Map())
+  const reviewedThisSession = useRef(new Map<string, Entry>())
 
   // Initialize scope from query param or saved reviewScopeIds
   useEffect(() => {
@@ -140,6 +139,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
       Date.now()
     )
     if (list.length === 0) return
+    reviewedThisSession.current.clear()
     setQueue(list)
     setSessionActive(true)
     setSessionDone(false)
@@ -165,18 +165,25 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
     await refreshAppState()
 
     const rest = queue.slice(1)
-    // Short-term learning step: if card is due again within current session, re-insert into queue
-    if (nextCard.fsrs.due <= commitNow + SESSION_REINSERT_WINDOW_MS) {
-      const insertPos = Math.min(3, rest.length)
-      rest.splice(insertPos, 0, updatedEntry)
+    const reviewed = reviewedThisSession.current
+    reviewed.set(current.id, updatedEntry)
+    const advanceNow = Date.now()
+    const ready: Entry[] = []
+    for (const [id, entry] of reviewed) {
+      if (entry.card.fsrs.due <= advanceNow) {
+        ready.push(entry)
+        reviewed.delete(id)
+      }
     }
+    const insertPos = Math.min(3, rest.length)
+    const nextQueue = rest.slice(0, insertPos).concat(ready, rest.slice(insertPos))
 
-    if (rest.length === 0) {
+    if (nextQueue.length === 0) {
       setQueue([])
       setSessionDone(true)
     } else {
-      setQueue(rest)
-      prepareCard(rest[0])
+      setQueue(nextQueue)
+      prepareCard(nextQueue[0])
     }
   }
 
