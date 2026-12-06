@@ -67,3 +67,13 @@
 - **实际实施**　在 `local/device` 增加可选日期 `mwQuotaBlockedDate`。429 和已识别的正文额度错误写入本地日期，查词先读缓存，再检查标记。设置、同步进度和限额标记都在各自的读写事务内更新所负责的字段。
 - **验收结果**　`npm run typecheck`、`npm test`、`npm run build` 均退出 0，25 项用例通过。隔离 Chrome 分别模拟 429 和正文限额，已有 12 次时实际第 13 次请求后总量为 13。同日查另一词、刷新手动重查及自动补查均无新增请求，原条目仍为 `pending`，缓存结果可查。次日各允许一次请求，当日计数为 1。模拟 401 加计一次，仍提示密钥错误，无限额日期。暂停模拟 GitHub 索引初始化，在此期间写入限额日期并通过设置更换本机令牌，恢复后日期、设置和同步进度均保留。本步验收通过。
 - **本步实现提交**　`042e573997a7877eb925920a642c9507b5532114`。
+
+## 9. 用干净检出验证正式发布路径
+
+- **问答**　询问是否授权将待验提交 `2a6d3eff1f7128830fcb40f53744b131ec276fb1` 推送到 `origin/main` 以触发现有 GitHub Pages 部署。用户回复「同意」。首次远端运行失败后，询问是否授权以 GitHub Actions 为发布源启用 Pages 并重跑同一 SHA 的部署。用户回复「同意」。
+- **与原计划的差异**　首次运行发现仓库尚未启用 Pages。获用户授权后，通过 GitHub API 启用 Pages，以 GitHub Actions 为发布源，并重跑原提交的失败作业。GitHub 连接器重跑接口返回 403，改用本机现有的 GitHub 登录，GitHub 接受第 2 次运行。
+- **本地验收**　从待验提交提取无 `node_modules` 和 `dist` 的干净副本。用 Node.js `20.20.2`、npm `10.8.2` 依次运行 `npm ci`、`npm run typecheck`、`npm test`、`npm run build`，均退出 0，锁文件的 SHA-256 保持一致，6 个测试文件、25 项用例全部通过。npm 安装输出报告 10 项依赖审计问题（7 项中等、1 项高危、2 项严重）。
+- **预览验收**　运行 `npm run preview`，隔离 Chrome 从 `/ContextVocab/` 打开应用，进入并刷新 `#/review` 后仍显示复习页。manifest 和 Service Worker 脚本均返回 HTTP 200，作用域为 `/ContextVocab/`，刷新后的页面由 `/ContextVocab/sw.js` 控制。
+- **远端验收**　用 `git ls-remote` 核实远端 `main` 指向待验提交。对应 SHA 的 [Actions 运行](https://github.com/JCagain/ContextVocab/actions/runs/47521313645) 首次安装、单测和构建通过，`Setup Pages` 返回 404，上传和部署跳过。GitHub 公开 API 核实 `has_pages` 为 `false`。启用 Pages 后，GitHub API 确认发布源为 `workflow`。第 2 次运行的安装、25 项单测、构建、上传和部署步骤全部成功，作业日志确认线上地址。
+- **线上验收**　从部署地址请求应用主页、构建脚本、manifest、Service Worker，均返回 HTTP 200。首次脚本读取 manifest 时未解码响应字节，按 UTF-8 解码重试后确认 `start_url` 与 `scope` 均为 `/ContextVocab/`。应用脚本 `/ContextVocab/assets/index-BX9JheRj.js` 与本地正式构建一致。本步验收通过。[线上应用](https://jcagain.github.io/ContextVocab/)
+- **本步实现提交**　本步只做验收，无实现提交。待验版本为 `2a6d3eff1f7128830fcb40f53744b131ec276fb1`。
