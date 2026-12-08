@@ -632,6 +632,23 @@ button {
   padding: 0 1px;
 }
 
+.sense-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.sense-option input[type='checkbox'],
+.sense-option input[type='radio'] {
+  flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  margin: 0.25em 0 0;
+}
+
 .entry-row {
   display: flex;
   align-items: flex-start;

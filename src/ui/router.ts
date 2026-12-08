@@ -14,11 +14,11 @@ export function parseHash(hash: string): Route {
   const path = pathPart.replace(/\/+$/, '') || '/'
   const params = new URLSearchParams(queryPart ?? '')
 
-  if (path === '/' || path === '/wordbooks') {
-    return { page: 'home' }
-  }
-  if (path === '/add') {
+  if (path === '/' || path === '/add') {
     return { page: 'add' }
+  }
+  if (path === '/wordbooks') {
+    return { page: 'home' }
   }
   if (path === '/settings') {
     return { page: 'settings' }
@@ -35,11 +35,11 @@ export function parseHash(hash: string): Route {
   if (entryMatch) {
     return { page: 'entry', entryId: decodeURIComponent(entryMatch[1]) }
   }
-  return { page: 'home' }
+  return { page: 'add' }
 }
 
 export const currentRoute = signal<Route>(
-  typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' }
+  typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'add' }
 )
 
 export function navigate(hashPath: string): void {

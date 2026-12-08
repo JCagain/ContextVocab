@@ -12,7 +12,6 @@ import { refreshAppState, settingsSignal, showToast } from '../state'
 
 export function AddPage() {
   const [rawContext, setRawContext] = useState('')
-  const [showAux, setShowAux] = useState(false)
   const [sourceLabel, setSourceLabel] = useState('')
   const [translation, setTranslation] = useState('')
   const [selectedIndices, setSelectedIndices] = useState<number[]>([])
@@ -136,75 +135,63 @@ export function AddPage() {
           </div>
         )}
 
-        {/* 2. Collapsible optional auxiliary info */}
-        <div>
-          <button
-            type="button"
-            class="btn btn-sm"
-            onClick={() => setShowAux((v) => !v)}
-          >
-            {showAux ? '收起辅助信息（来源标签 / 参考译文）' : '展开辅助信息（来源标签 / 参考译文，可选）'}
-          </button>
-        </div>
-
-        {showAux && (
-          <div class="stack-sm" style="padding-top: 6px">
-            <div class="field">
-              <label class="field-label">来源标签（可选）</label>
-              <div class="row">
-                {savedLabels.length > 0 && (
-                  <select
-                    class="select"
-                    style="max-width: 200px"
-                    value=""
-                    onChange={(e) => {
-                      const val = (e.target as HTMLSelectElement).value
-                      if (val) setSourceLabel(val)
-                    }}
-                  >
-                    <option value="">选择常用标签…</option>
-                    {savedLabels.map((lbl) => (
-                      <option key={lbl} value={lbl}>
-                        {lbl}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <input
-                  class="input"
-                  style="flex: 1"
-                  placeholder="如文章标题、剧名、笔记主题"
-                  value={sourceLabel}
-                  onInput={(e) =>
-                    setSourceLabel((e.target as HTMLInputElement).value)
-                  }
-                />
-                {canSaveNewLabel && (
-                  <button
-                    type="button"
-                    class="btn btn-sm"
-                    onClick={() => void handleSaveLabelToList()}
-                  >
-                    存为常用
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div class="field">
-              <label class="field-label">参考译文（可选）</label>
-              <textarea
-                class="textarea"
-                style="min-height: 70px"
-                placeholder="可选粘贴或填写中文译文 / 释义"
-                value={translation}
+        {/* 2. Optional auxiliary info (always expanded) */}
+        <div class="stack-sm" style="padding-top: 6px">
+          <div class="field">
+            <label class="field-label">来源标签（可选）</label>
+            <div class="row">
+              {savedLabels.length > 0 && (
+                <select
+                  class="select"
+                  style="max-width: 200px"
+                  value=""
+                  onChange={(e) => {
+                    const val = (e.target as HTMLSelectElement).value
+                    if (val) setSourceLabel(val)
+                  }}
+                >
+                  <option value="">选择常用标签…</option>
+                  {savedLabels.map((lbl) => (
+                    <option key={lbl} value={lbl}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                class="input"
+                style="flex: 1"
+                placeholder="如文章标题、剧名、笔记主题"
+                value={sourceLabel}
                 onInput={(e) =>
-                  setTranslation((e.target as HTMLTextAreaElement).value)
+                  setSourceLabel((e.target as HTMLInputElement).value)
                 }
               />
+              {canSaveNewLabel && (
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onClick={() => void handleSaveLabelToList()}
+                >
+                  存为常用
+                </button>
+              )}
             </div>
           </div>
-        )}
+
+          <div class="field">
+            <label class="field-label">参考译文（可选）</label>
+            <textarea
+              class="textarea"
+              style="min-height: 70px"
+              placeholder="可选粘贴或填写中文译文 / 释义"
+              value={translation}
+              onInput={(e) =>
+                setTranslation((e.target as HTMLTextAreaElement).value)
+              }
+            />
+          </div>
+        </div>
       </div>
 
       {/* 3. Interactive token selection area */}

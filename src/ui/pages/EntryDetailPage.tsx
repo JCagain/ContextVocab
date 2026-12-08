@@ -93,7 +93,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     return (
       <div class="card stack-sm">
         <strong>找不到该生词条目</strong>
-        <button type="button" class="btn" onClick={() => navigate('/')}>
+        <button type="button" class="btn" onClick={() => navigate('/wordbooks')}>
           返回单词本
         </button>
       </div>
@@ -579,8 +579,8 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
               }
             >
               {entry.dict?.source === 'mw-collegiate'
-                ? "改用 Learner's"
-                : '改用 Collegiate'}
+                ? "改查 Learner's"
+                : '改查 Collegiate'}
             </button>
           )}
         </div>
@@ -834,8 +834,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                               return (
                                 <label
                                   key={`${item.entryId}-${defIdx}`}
-                                  class="small"
-                                  style="display: flex; gap: 6px; align-items: flex-start"
+                                  class="sense-option small"
                                 >
                                   <input
                                     type="checkbox"

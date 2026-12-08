@@ -2,6 +2,8 @@ import { useMemo, useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
 import type { Entry, EntryStatus, ReviewStage } from '../../core/types'
 import { runPendingBackfill } from '../../dict/backfill'
+import { deleteEntry } from '../../storage/repo'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { navigate } from '../router'
 import {
   downloadTextFile,
@@ -54,6 +56,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   const [sortField, setSortField] = useState<SortField>('createdAt')
   const [sortAsc, setSortAsc] = useState(false)
   const [backfilling, setBackfilling] = useState(false)
+  const [deletingEntry, setDeletingEntry] = useState<Entry | null>(null)
 
   const wbNameMap = useMemo(
     () => new Map(wordbooks.map((w) => [w.id, w.name])),
@@ -107,7 +110,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
     return (
       <div class="card stack-sm">
         <strong>找不到该单词本</strong>
-        <button type="button" class="btn" onClick={() => navigate('/')}>
+        <button type="button" class="btn" onClick={() => navigate('/wordbooks')}>
           返回单词本列表
         </button>
       </div>
@@ -142,6 +145,15 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
       : `${currentWb?.name ?? '单词本'}.csv`
     downloadTextFile(filename, csv, 'text/csv;charset=utf-8')
     showToast(`已导出 ${filtered.length} 条生词到 CSV。`)
+  }
+
+  const handleDeleteEntry = async () => {
+    if (!deletingEntry) return
+    const key = deletingEntry.key
+    await deleteEntry(deletingEntry.id)
+    setDeletingEntry(null)
+    await refreshAppState()
+    showToast(`已删除「${key}」。`)
   }
 
   return (
@@ -296,27 +308,56 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                   </div>
                 </div>
                 <div
-                  class="stack-sm"
-                  style="align-items: flex-end; gap: 4px; flex-shrink: 0"
+                  class="row"
+                  style="align-items: center; gap: 8px; flex-shrink: 0"
                 >
-                  <span
-                    class={`badge ${
-                      entry.card.stage === 'spelling' ? 'badge-success' : ''
-                    }`}
+                  <div
+                    class="stack-sm"
+                    style="align-items: flex-end; gap: 4px"
                   >
-                    {entry.card.stage === 'spelling' ? '拼写' : '认读'}
-                  </span>
-                  <span class="small muted">
-                    {entry.card.fsrs.reps === 0
-                      ? '新词'
-                      : `下次 ${formatShortDate(entry.card.fsrs.due)}`}
-                  </span>
+                    <span
+                      class={`badge ${
+                        entry.card.stage === 'spelling' ? 'badge-success' : ''
+                      }`}
+                    >
+                      {entry.card.stage === 'spelling' ? '拼写' : '认读'}
+                    </span>
+                    <span class="small muted">
+                      {entry.card.fsrs.reps === 0
+                        ? '新词'
+                        : `下次 ${formatShortDate(entry.card.fsrs.due)}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-danger-outline"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setDeletingEntry(entry)
+                    }}
+                  >
+                    删除
+                  </button>
                 </div>
               </div>
             )
           })
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deletingEntry)}
+        title="删除生词条目"
+        message={
+          deletingEntry
+            ? `确定要删除生词「${deletingEntry.key}」及其全部出处与复习记录吗？`
+            : ''
+        }
+        confirmLabel="确认删除"
+        danger
+        onConfirm={() => void handleDeleteEntry()}
+        onCancel={() => setDeletingEntry(null)}
+      />
     </div>
   )
 }

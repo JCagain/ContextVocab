@@ -49,26 +49,10 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
           <nav class="topbar-nav" aria-label="主导航">
             <a
               href="#/"
-              class={`nav-link ${
-                route.page === 'home' ||
-                route.page === 'wordbook' ||
-                route.page === 'entry'
-                  ? 'active'
-                  : ''
-              }`}
-              onClick={(e) => {
-                e.preventDefault()
-                navigate('/')
-              }}
-            >
-              单词本
-            </a>
-            <a
-              href="#/add"
               class={`nav-link ${route.page === 'add' ? 'active' : ''}`}
               onClick={(e) => {
                 e.preventDefault()
-                navigate('/add')
+                navigate('/')
               }}
             >
               + 录入
@@ -82,6 +66,22 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
               }}
             >
               背单词
+            </a>
+            <a
+              href="#/wordbooks"
+              class={`nav-link ${
+                route.page === 'home' ||
+                route.page === 'wordbook' ||
+                route.page === 'entry'
+                  ? 'active'
+                  : ''
+              }`}
+              onClick={(e) => {
+                e.preventDefault()
+                navigate('/wordbooks')
+              }}
+            >
+              单词本
             </a>
             <a
               href="#/settings"

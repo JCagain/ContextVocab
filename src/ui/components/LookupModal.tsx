@@ -386,10 +386,7 @@ export function LookupModal({
                       Learner's 词典未收录此词，已自动使用 Collegiate 词典补查。
                     </div>
                   )}
-                <div class="row-between">
-                  <span class="small muted">
-                    勾选本次语境对应的释义（可多选，也可不选；完整结果仍保留）
-                  </span>
+                <div class="stack-sm" style="gap: 4px">
                   <div class="row">
                     {activeDict.source === 'manual' ? (
                       <span class="badge badge-primary">手动释义</span>
@@ -405,7 +402,7 @@ export function LookupModal({
                         disabled={loading || !query.trim()}
                         onClick={() => void runLookup(query, 'mw-collegiate')}
                       >
-                        改用 Collegiate 查
+                        改查 Collegiate
                       </button>
                     )}
                     {hasBothKeys && activeDict.source === 'mw-collegiate' && (
@@ -415,10 +412,13 @@ export function LookupModal({
                         disabled={loading || !query.trim()}
                         onClick={() => void runLookup(query, 'mw-learners')}
                       >
-                        改用 Learner's 查
+                        改查 Learner's
                       </button>
                     )}
                   </div>
+                  <span class="small muted">
+                    勾选本次语境对应的释义（可多选或不选，保留完整结果）
+                  </span>
                 </div>
                 {activeDict.items.map((item) => (
                   <div key={item.entryId} class="card" style="padding: 10px 12px">
@@ -438,16 +438,13 @@ export function LookupModal({
                         </button>
                       )}
                     </div>
-                    <div class="stack-sm" style="gap: 4px">
+                    <div class="stack-sm" style="gap: 6px">
                       {item.defs.map((def, defIdx) => {
                         const checked = selectedSenses.some(
                           (s) => s.entryId === item.entryId && s.defIndex === defIdx
                         )
                         return (
-                          <label
-                            key={defIdx}
-                            style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 0.9rem"
-                          >
+                          <label key={defIdx} class="sense-option">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -580,7 +577,8 @@ export function LookupModal({
                       return (
                         <label
                           key={m.id}
-                          style="display: flex; align-items: flex-start; gap: 8px; font-size: 0.85rem; cursor: pointer"
+                          class="sense-option"
+                          style="font-size: 0.85rem"
                         >
                           <input
                             type="radio"
