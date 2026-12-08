@@ -77,3 +77,21 @@
 - **远端验收**　用 `git ls-remote` 核实远端 `main` 指向待验提交。对应 SHA 的 [Actions 运行](https://github.com/JCagain/ContextVocab/actions/runs/47521313645) 首次安装、单测和构建通过，`Setup Pages` 返回 404，上传和部署跳过。GitHub 公开 API 核实 `has_pages` 为 `false`。启用 Pages 后，GitHub API 确认发布源为 `workflow`。第 2 次运行的安装、25 项单测、构建、上传和部署步骤全部成功，作业日志确认线上地址。
 - **线上验收**　从部署地址请求应用主页、构建脚本、manifest、Service Worker，均返回 HTTP 200。首次脚本读取 manifest 时未解码响应字节，按 UTF-8 解码重试后确认 `start_url` 与 `scope` 均为 `/ContextVocab/`。应用脚本 `/ContextVocab/assets/index-BX9JheRj.js` 与本地正式构建一致。本步验收通过。[线上应用](https://jcagain.github.io/ContextVocab/)
 - **本步实现提交**　本步只做验收，无实现提交。待验版本为 `2a6d3eff1f7128830fcb40f53744b131ec276fb1`。
+
+## 10. 按 §10.2 完成真机验收
+
+- **问答**　用户要求「继续执行第十步」。可操作的手机和 Excel 环境、真实韦氏密钥及专用私有测试仓库的配置安排待回复。
+- **与原计划的差异**　无。原计划允许使用浏览器模拟作为回归证据。桌面检查使用隔离的 Chrome 配置和虚构测试数据，真机与真实服务仍按原条件验收。
+- **验收版本**　`2a6d3eff1f7128830fcb40f53744b131ec276fb1`。Windows 实机上的隔离 Chrome 加载线上构建 `/ContextVocab/assets/index-BX9JheRj.js`。[线上应用](https://jcagain.github.io/ContextVocab/) · [发布运行](https://github.com/JCagain/ContextVocab/actions/runs/47521313645)
+
+| 项目 | 设备与实际结果 | 状态 |
+| --- | --- | --- |
+| 真实查词与连续录入 | Windows Chrome 使用虚构词典缓存验证。两行原文保留，跨行选择 `picked`、`up`，将查询改为 `pick up` 后，出处词形与拼写分段均保存为 `["picked","up"]`，词条存入「日常摘录」。沿用原文将 `box` 存入「专业词汇」。缺少真实 Learner’s 密钥，真实响应的 `drp`、`def/sseq` 和 README 的字段核对待完成。 | 待验 |
+| 拆分、合并、移动 | Windows Chrome 通过线上应用操作。追加保留条目 ID，出处从 1 条增至 2 条。另一义项拆存为独立卡。合并后保留所选目标 ID 和较早的复习到期时间，共 3 条出处。`notebook` 从「日常摘录」移动至「专业词汇」，回查两本列表，只有目标本显示该词。 | 通过 |
+| 手机复习 | Windows Chrome 从「只背这本」进入，复习后只增加目标本卡片的评分次数，提示显示目标词的出处。第 5 步已用桌面浏览器和测试时钟核对升降级。当前无可操作的测试手机，真机上的出处轮换、原文分段拼写和完整升降级待验。 | 待验 |
+| 双设备自动同步 | 第 4 步已有模拟 GitHub 的同步回归结果。当前缺少配置好的专用 GitHub 私有数据仓库和测试手机，尚未核对手机评分后电脑自动拉取及该次 Git 提交的文件范围。 | 待验 |
+| 主屏幕 PWA 与离线恢复 | Windows Chrome 等待线上 Service Worker 激活并在线重载，确认其接管后模拟断网。离线重载成功，完成复习并保存进度，未缓存的 `geology` 以 `pending` 状态保存到指定本。当前缺少测试手机、真实韦氏密钥和私有测试仓库，主屏幕冷启动及联网后的自动补查、推送和跨设备拉取待验。 | 待验 |
+| Microsoft Excel | Windows Chrome 从「日常摘录」导出 CSV，按 UTF-8 BOM 解码并按 CSV 引号规则解析。表头及 3 条出处各为 11 列，含逗号、双引号及换行的出处保存在同一字段，中文笔记完整，无其他词本。Windows 的 `Excel.Application` 注册指向 WPS，未找到 Microsoft Excel 安装，Excel 直接打开待验。 | 待验 |
+
+- **复测记录**　离线回归初次等待新配置的页面自动由 Service Worker 接管而超时。后续先确认其激活并在线重载，再进入「只背这本」的「学习新词（1）」开始答题，完整回归通过。
+- **本步实现提交**　本步只做验收，无实现提交。六项中一项通过、五项待验。

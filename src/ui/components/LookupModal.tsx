@@ -4,10 +4,11 @@ import type {
   DictData,
   Entry,
   EntryStatus,
+  MwDictSource,
   Occurrence,
   OccurrenceSense
 } from '../../core/types'
-import { lookupMerriamWebster, type LookupOutcome } from '../../dict/mw'
+import { lookupMerriamWebster, MW_SOURCE_LABELS, type LookupOutcome } from '../../dict/mw'
 import {
   createWordbook,
   ensureDefaultWordbook,
@@ -138,7 +139,7 @@ export function LookupModal({
     })()
   }, [open, wordbookId, entryKey])
 
-  async function runLookup(q: string) {
+  async function runLookup(q: string, forcedSource?: MwDictSource) {
     const cleanQ = q.trim()
     if (!cleanQ) return
     setLoading(true)
@@ -146,7 +147,14 @@ export function LookupModal({
     setShowManualEditor(false)
     setSelectedSenses([])
     try {
-      const res = await lookupMerriamWebster(cleanQ, settingsSignal.value.mwKey)
+      const res = await lookupMerriamWebster(
+        cleanQ,
+        {
+          learnersKey: settingsSignal.value.mwKey,
+          collegiateKey: settingsSignal.value.mwCollegiateKey
+        },
+        forcedSource ? { source: forcedSource } : undefined
+      )
       setOutcome(res)
       if (res.kind === 'ok') {
         setEntryKey(res.dict.headword)
@@ -169,6 +177,9 @@ export function LookupModal({
 
   const activeDict: DictData | undefined =
     manualDict ?? (outcome?.kind === 'ok' ? outcome.dict : undefined)
+  const hasLearnersKey = Boolean(settingsSignal.value.mwKey.trim())
+  const hasCollegiateKey = Boolean((settingsSignal.value.mwCollegiateKey ?? '').trim())
+  const hasBothKeys = hasLearnersKey && hasCollegiateKey
 
   const toggleSense = (sense: OccurrenceSense) => {
     setSelectedSenses((prev) => {
@@ -368,13 +379,46 @@ export function LookupModal({
 
             {activeDict && !showManualEditor && (
               <div class="stack-sm">
+                {outcome?.kind === 'ok' &&
+                  outcome.fallbackFrom === 'mw-learners' &&
+                  activeDict.source === 'mw-collegiate' && (
+                    <div class="alert alert-info small">
+                      Learner's 词典未收录此词，已自动使用 Collegiate 词典补查。
+                    </div>
+                  )}
                 <div class="row-between">
                   <span class="small muted">
                     勾选本次语境对应的释义（可多选，也可不选；完整结果仍保留）
                   </span>
-                  {activeDict.source === 'manual' && (
-                    <span class="badge badge-primary">手动释义</span>
-                  )}
+                  <div class="row">
+                    {activeDict.source === 'manual' ? (
+                      <span class="badge badge-primary">手动释义</span>
+                    ) : (
+                      <span class="badge badge-primary">
+                        {MW_SOURCE_LABELS[activeDict.source]}
+                      </span>
+                    )}
+                    {hasBothKeys && activeDict.source === 'mw-learners' && (
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        disabled={loading || !query.trim()}
+                        onClick={() => void runLookup(query, 'mw-collegiate')}
+                      >
+                        改用 Collegiate 查
+                      </button>
+                    )}
+                    {hasBothKeys && activeDict.source === 'mw-collegiate' && (
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        disabled={loading || !query.trim()}
+                        onClick={() => void runLookup(query, 'mw-learners')}
+                      >
+                        改用 Learner's 查
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {activeDict.items.map((item) => (
                   <div key={item.entryId} class="card" style="padding: 10px 12px">
@@ -613,14 +657,25 @@ export function LookupModal({
         </div>
 
         <div class="modal-footer">
-          <a
-            href="https://www.learnersdictionary.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="small muted"
-          >
-            Merriam-Webster's Learner's Dictionary
-          </a>
+          {activeDict?.source === 'mw-collegiate' ? (
+            <a
+              href="https://www.merriam-webster.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="small muted"
+            >
+              Merriam-Webster's Collegiate® Dictionary
+            </a>
+          ) : (
+            <a
+              href="https://www.learnersdictionary.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="small muted"
+            >
+              Merriam-Webster's Learner's Dictionary
+            </a>
+          )}
           <div class="row">
             <button type="button" class="btn" onClick={onClose}>
               取消

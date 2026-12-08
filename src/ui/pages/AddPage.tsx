@@ -42,7 +42,8 @@ export function AddPage() {
 
   const isOfflineOrNoKey =
     (typeof navigator !== 'undefined' && !navigator.onLine) ||
-    !settingsSignal.value.mwKey.trim()
+    (!settingsSignal.value.mwKey.trim() &&
+      !(settingsSignal.value.mwCollegiateKey ?? '').trim())
 
   const handleContextChange = (nextRaw: string) => {
     setRawContext(nextRaw)

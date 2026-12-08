@@ -30,6 +30,7 @@ import {
   settingsSignal,
   showToast,
   syncStatusSignal,
+  todayCollegiateUsageSignal,
   todayUsageSignal,
   wordbooksSignal
 } from '../state'
@@ -49,6 +50,7 @@ export function SettingsPage() {
   const settings = settingsSignal.value
   const syncStatus = syncStatusSignal.value
   const todayUsage = todayUsageSignal.value
+  const todayCollegiateUsage = todayCollegiateUsageSignal.value
 
   // GitHub local config
   const [owner, setOwner] = useState('')
@@ -60,6 +62,7 @@ export function SettingsPage() {
 
   // Dict
   const [mwKey, setMwKey] = useState(settings.mwKey)
+  const [mwCollegiateKey, setMwCollegiateKey] = useState(settings.mwCollegiateKey ?? '')
 
   // FSRS
   const [retention, setRetention] = useState(settings.fsrs.requestRetention)
@@ -94,6 +97,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     setMwKey(settings.mwKey)
+    setMwCollegiateKey(settings.mwCollegiateKey ?? '')
     setRetention(settings.fsrs.requestRetention)
     setMaxInterval(settings.fsrs.maximumInterval)
     setFontSize(settings.appearance.fontSize || DEFAULT_FONT_SIZE)
@@ -143,11 +147,21 @@ export function SettingsPage() {
 
   const handleSaveMwKey = async () => {
     const current = settingsSignal.value
+    const nextLearners = mwKey.trim()
+    const nextCollegiate = mwCollegiateKey.trim()
+    const now = Date.now()
+    const learnersChanged = nextLearners !== current.mwKey
+    const collegiateChanged = nextCollegiate !== (current.mwCollegiateKey ?? '')
     await saveSyncedSettings(
       {
         ...current,
-        mwKey: mwKey.trim(),
-        mwKeyUpdatedAt: Date.now()
+        mwKey: nextLearners,
+        mwKeyUpdatedAt: learnersChanged || !collegiateChanged ? now : current.mwKeyUpdatedAt,
+        mwCollegiateKey: nextCollegiate,
+        mwCollegiateKeyUpdatedAt:
+          collegiateChanged || !learnersChanged
+            ? now
+            : (current.mwCollegiateKeyUpdatedAt ?? 0)
       },
       true
     )
@@ -364,37 +378,68 @@ export function SettingsPage() {
 
       {/* 2. Dictionary */}
       <section class="card stack-sm">
-        <h2 class="section-title">词典（Merriam-Webster's Learner's）</h2>
+        <h2 class="section-title">词典（Merriam-Webster）</h2>
         <div class="field">
-          <label class="field-label">韦氏 Learner's API 密钥（随私有仓库同步）</label>
-          <div class="row">
-            <input
-              type="password"
-              class="input"
-              style="flex: 1"
-              value={mwKey}
-              onInput={(e) => setMwKey((e.target as HTMLInputElement).value)}
-            />
-            <button
-              type="button"
-              class="btn btn-primary"
-              onClick={() => void handleSaveMwKey()}
-            >
-              保存密钥
-            </button>
-          </div>
+          <label class="field-label">
+            韦氏 Learner's API 密钥（主词典，随私有仓库同步）
+          </label>
+          <input
+            type="password"
+            class="input"
+            placeholder="日常学习首选词典，释义简明"
+            value={mwKey}
+            onInput={(e) => setMwKey((e.target as HTMLInputElement).value)}
+          />
         </div>
-        <div class="small">
-          今日全部设备合计用量：<strong>{todayUsage}</strong> / {DAILY_MW_HARD_LIMIT} 次
+        <div class="field">
+          <label class="field-label">
+            韦氏 Collegiate API 密钥（备用词典，可选，随私有仓库同步）
+          </label>
+          <input
+            type="password"
+            class="input"
+            placeholder="Learner's 查不到文学词/生僻词时自动回退补查"
+            value={mwCollegiateKey}
+            onInput={(e) => setMwCollegiateKey((e.target as HTMLInputElement).value)}
+          />
+        </div>
+        <div>
+          <button
+            type="button"
+            class="btn btn-primary"
+            onClick={() => void handleSaveMwKey()}
+          >
+            保存词典密钥
+          </button>
+        </div>
+        <div class="stack-sm" style="gap: 4px">
+          <div class="small">
+            今日 Learner's 全部设备合计用量：<strong>{todayUsage}</strong> /{' '}
+            {DAILY_MW_HARD_LIMIT} 次
+          </div>
+          {(Boolean(settings.mwCollegiateKey?.trim()) || todayCollegiateUsage > 0) && (
+            <div class="small">
+              今日 Collegiate 全部设备合计用量：<strong>{todayCollegiateUsage}</strong> /{' '}
+              {DAILY_MW_HARD_LIMIT} 次
+            </div>
+          )}
         </div>
         <div class="small muted">
-          免费密钥可在 dictionaryapi.com 免费申请，仅限非商业用途，每日 1000 次请求。词典数据来源：
+          免费密钥可在 dictionaryapi.com 免费申请（同一账号可申请 2 个 API，每个密钥每日 1000 次非商业请求）。优先查询{' '}
           <a
             href="https://www.learnersdictionary.com/"
             target="_blank"
             rel="noopener noreferrer"
           >
             Merriam-Webster's Learner's Dictionary
+          </a>
+          ，查不到或额度用尽时自动回退至{' '}
+          <a
+            href="https://www.merriam-webster.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Merriam-Webster's Collegiate® Dictionary
           </a>
           。
         </div>

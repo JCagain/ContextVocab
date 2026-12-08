@@ -2,7 +2,7 @@ import { DAILY_MW_HARD_LIMIT, type Entry } from '../core/types'
 import {
   getAllEntries,
   getSyncedSettings,
-  getTodayUsageTotal,
+  getTodayUsageTotals,
   saveEntry
 } from '../storage/repo'
 import { lookupMerriamWebster } from './mw'
@@ -28,7 +28,9 @@ export async function runPendingBackfill(
   }
 
   const settings = await getSyncedSettings()
-  if (!settings.mwKey.trim()) {
+  const hasLearners = Boolean(settings.mwKey.trim())
+  const hasCollegiate = Boolean((settings.mwCollegiateKey ?? '').trim())
+  if (!hasLearners && !hasCollegiate) {
     return {
       processed: 0,
       found: 0,
@@ -37,7 +39,7 @@ export async function runPendingBackfill(
       quotaWarning: false
     }
   }
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       processed: 0,
       found: 0,
@@ -46,8 +48,10 @@ export async function runPendingBackfill(
       quotaWarning: false
     }
   }
-  const used = await getTodayUsageTotal()
-  if (used >= DAILY_MW_HARD_LIMIT) {
+  const totals = await getTodayUsageTotals()
+  const learnersAvailable = hasLearners && totals.learners < DAILY_MW_HARD_LIMIT
+  const collegiateAvailable = hasCollegiate && totals.collegiate < DAILY_MW_HARD_LIMIT
+  if (!learnersAvailable && !collegiateAvailable) {
     return {
       processed: 0,
       found: 0,
@@ -75,7 +79,10 @@ export async function runPendingBackfill(
 
   try {
     for (const entry of pending) {
-      const outcome = await lookupMerriamWebster(entry.query || entry.key, settings.mwKey)
+      const outcome = await lookupMerriamWebster(entry.query || entry.key, {
+        learnersKey: settings.mwKey,
+        collegiateKey: settings.mwCollegiateKey
+      })
       if (outcome.kind === 'error') {
         stoppedReason = outcome.reason
         break

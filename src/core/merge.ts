@@ -172,6 +172,9 @@ export function mergeSettings(
   remote: SyncedSettings
 ): SyncedSettings {
   const mwFromRemote = remote.mwKeyUpdatedAt > local.mwKeyUpdatedAt
+  const localColUpdatedAt = local.mwCollegiateKeyUpdatedAt ?? 0
+  const remoteColUpdatedAt = remote.mwCollegiateKeyUpdatedAt ?? 0
+  const mwColFromRemote = remoteColUpdatedAt > localColUpdatedAt
   const appFromRemote = remote.appearance.updatedAt > local.appearance.updatedAt
   const labelsFromRemote =
     remote.savedLabels.updatedAt > local.savedLabels.updatedAt
@@ -181,6 +184,12 @@ export function mergeSettings(
   return {
     mwKey: mwFromRemote ? remote.mwKey : local.mwKey,
     mwKeyUpdatedAt: mwFromRemote ? remote.mwKeyUpdatedAt : local.mwKeyUpdatedAt,
+    mwCollegiateKey: mwColFromRemote
+      ? (remote.mwCollegiateKey ?? '')
+      : (local.mwCollegiateKey ?? ''),
+    mwCollegiateKeyUpdatedAt: mwColFromRemote
+      ? remoteColUpdatedAt
+      : localColUpdatedAt,
     appearance: appFromRemote ? { ...remote.appearance } : { ...local.appearance },
     savedLabels: labelsFromRemote
       ? { items: [...remote.savedLabels.items], updatedAt: remote.savedLabels.updatedAt }
@@ -213,17 +222,26 @@ export function mergeUsage(
   remote: UsageRecord[],
   now = Date.now()
 ): UsageRecord[] {
-  const map = new Map<string, Record<string, number>>()
+  const map = new Map<
+    string,
+    { devices: Record<string, number>; collegiateDevices: Record<string, number> }
+  >()
 
   const ingest = (records: UsageRecord[]) => {
     for (const rec of records) {
-      let devices = map.get(rec.date)
-      if (!devices) {
-        devices = {}
-        map.set(rec.date, devices)
+      let bucket = map.get(rec.date)
+      if (!bucket) {
+        bucket = { devices: {}, collegiateDevices: {} }
+        map.set(rec.date, bucket)
       }
-      for (const [deviceId, count] of Object.entries(rec.devices)) {
-        devices[deviceId] = Math.max(devices[deviceId] ?? 0, count)
+      for (const [deviceId, count] of Object.entries(rec.devices ?? {})) {
+        bucket.devices[deviceId] = Math.max(bucket.devices[deviceId] ?? 0, count)
+      }
+      for (const [deviceId, count] of Object.entries(rec.collegiateDevices ?? {})) {
+        bucket.collegiateDevices[deviceId] = Math.max(
+          bucket.collegiateDevices[deviceId] ?? 0,
+          count
+        )
       }
     }
   }
@@ -236,9 +254,13 @@ export function mergeUsage(
   const cutoffStr = formatDateYYYYMMDD(cutoffDate)
 
   const result: UsageRecord[] = []
-  for (const [date, devices] of map.entries()) {
+  for (const [date, bucket] of map.entries()) {
     if (date >= cutoffStr) {
-      result.push({ date, devices })
+      const record: UsageRecord = { date, devices: bucket.devices }
+      if (Object.keys(bucket.collegiateDevices).length > 0) {
+        record.collegiateDevices = bucket.collegiateDevices
+      }
+      result.push(record)
     }
   }
   return result.sort((a, b) => a.date.localeCompare(b.date))

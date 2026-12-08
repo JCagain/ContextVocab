@@ -56,7 +56,7 @@ npm run build     # TypeScript 类型检查 + Vite 静态构建
 
 ## 韦氏词典密钥与 `dros` 字段说明
 
-1. 前往 [dictionaryapi.com](https://dictionaryapi.com/) 免费注册账号并订阅 **Merriam-Webster's Learner's Dictionary**（免费密钥仅限非商业用途，每日 1000 次请求）。
+1. 前往 [dictionaryapi.com](https://dictionaryapi.com/) 免费注册账号并订阅 **Merriam-Webster's Learner's Dictionary**（主词典，免费密钥仅限非商业用途，每日 1000 次请求）；同一账号还可同时申请 **Merriam-Webster's Collegiate® Dictionary** 作为备用词典，遇到 Learner's 查不到的文学词/生僻词（或主词典额度用尽）时自动回退补查，也可在查词弹窗与详情页手动切换词典重查。
 2. 在应用「设置」页填入密钥即可随私有仓库同步到其他设备；本代码仓库不包含任何密钥。
 3. **`dros` 短语解析核对说明**：当前实现依据 Merriam-Webster Dictionary API v3 文档解析 `dros[].drp` 与 `dros[].def[].sseq` 中的 `sense` / `bs` / `sen` / `pseq` 节点 `dt` 文本，并清理 `{bc}`、`{it}`、`{sx|...}` 等格式标签。建议首次填入真实 Learner's 密钥查询短语动词（如 `pick up`、`give up`）时，在浏览器 DevTools 核对实际返回结构，如有字段差异可记录于此并微调 `src/dict/mw.ts` 中的 `extractDefsFromSseq`。
 

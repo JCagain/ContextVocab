@@ -22,8 +22,10 @@ export interface DictItem {
   defs: string[]
 }
 
+export type MwDictSource = 'mw-learners' | 'mw-collegiate'
+
 export interface DictData {
-  source: 'mw-learners' | 'manual'
+  source: MwDictSource | 'manual'
   fetchedAt: number
   headword: string
   items: DictItem[]
@@ -100,6 +102,8 @@ export interface Entry {
 export interface SyncedSettings {
   mwKey: string
   mwKeyUpdatedAt: number
+  mwCollegiateKey?: string
+  mwCollegiateKeyUpdatedAt?: number
   appearance: {
     fontSize: number
     maxWidth?: number
@@ -131,11 +135,13 @@ export interface DeviceLocal {
   lastPullAt: number
   lastPushAt: number
   mwQuotaBlockedDate?: string
+  mwCollegiateQuotaBlockedDate?: string
 }
 
 export interface UsageRecord {
   date: string
   devices: Record<string, number>
+  collegiateDevices?: Record<string, number>
 }
 
 export interface WordbookIndexFile {
@@ -197,6 +203,8 @@ export function createDefaultSettings(now = 0): SyncedSettings {
   return {
     mwKey: '',
     mwKeyUpdatedAt: now,
+    mwCollegiateKey: '',
+    mwCollegiateKeyUpdatedAt: now,
     appearance: {
       fontSize: DEFAULT_FONT_SIZE,
       maxWidth: DEFAULT_MAX_WIDTH,

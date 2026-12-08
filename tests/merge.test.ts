@@ -145,6 +145,8 @@ describe('merge rules', () => {
     const local = createDefaultSettings(100)
     local.mwKey = 'local-key'
     local.mwKeyUpdatedAt = 500
+    local.mwCollegiateKey = 'local-col-key'
+    local.mwCollegiateKeyUpdatedAt = 200
     local.appearance = { fontSize: 20, maxWidth: 900, updatedAt: 200 }
     local.savedLabels = { items: ['A'], updatedAt: 600 }
     local.fsrs = { requestRetention: 0.85, maximumInterval: 1000, updatedAt: 100 }
@@ -154,6 +156,8 @@ describe('merge rules', () => {
     const remote = createDefaultSettings(100)
     remote.mwKey = 'remote-key'
     remote.mwKeyUpdatedAt = 300
+    remote.mwCollegiateKey = 'remote-col-key'
+    remote.mwCollegiateKeyUpdatedAt = 600
     remote.appearance = { fontSize: 16, maxWidth: 760, updatedAt: 400 }
     remote.savedLabels = { items: ['B'], updatedAt: 200 }
     remote.fsrs = { requestRetention: 0.92, maximumInterval: 36500, updatedAt: 800 }
@@ -162,26 +166,52 @@ describe('merge rules', () => {
 
     const merged = mergeSettings(local, remote)
     expect(merged.mwKey).toBe('local-key')
+    expect(merged.mwCollegiateKey).toBe('remote-col-key')
+    expect(merged.mwCollegiateKeyUpdatedAt).toBe(600)
     expect(merged.appearance.fontSize).toBe(16)
     expect(merged.savedLabels.items).toEqual(['A'])
     expect(merged.fsrs.requestRetention).toBe(0.92)
     expect(merged.lastWordbookId).toBe('wb-local')
   })
 
+  it('keeps local mwCollegiateKey when merging with legacy remote settings without it', () => {
+    const local = createDefaultSettings(100)
+    local.mwCollegiateKey = 'my-col-key'
+    local.mwCollegiateKeyUpdatedAt = 500
+
+    const legacyRemote = createDefaultSettings(100)
+    delete legacyRemote.mwCollegiateKey
+    delete legacyRemote.mwCollegiateKeyUpdatedAt
+
+    const merged = mergeSettings(local, legacyRemote)
+    expect(merged.mwCollegiateKey).toBe('my-col-key')
+    expect(merged.mwCollegiateKeyUpdatedAt).toBe(500)
+  })
+
   it('merges usage taking max per device per day and keeps only recent 7 days', () => {
     const now = new Date('2026-12-02T12:00:00Z').getTime()
     const local: UsageRecord[] = [
       { date: '2026-11-20', devices: { d1: 50 } },
-      { date: '2026-12-01', devices: { d1: 120, d2: 10 } },
+      {
+        date: '2026-12-01',
+        devices: { d1: 120, d2: 10 },
+        collegiateDevices: { d1: 5 }
+      },
       { date: '2026-12-02', devices: { d1: 30 } }
     ]
     const remote: UsageRecord[] = [
-      { date: '2026-12-01', devices: { d1: 100, d2: 45 } },
+      {
+        date: '2026-12-01',
+        devices: { d1: 100, d2: 45 },
+        collegiateDevices: { d1: 3, d2: 8 }
+      },
       { date: '2026-12-02', devices: { d2: 20 } }
     ]
     const merged = mergeUsage(local, remote, now)
     expect(merged.map((u) => u.date)).toEqual(['2026-12-01', '2026-12-02'])
     expect(merged[0].devices).toEqual({ d1: 120, d2: 45 })
+    expect(merged[0].collegiateDevices).toEqual({ d1: 5, d2: 8 })
     expect(merged[1].devices).toEqual({ d1: 30, d2: 20 })
+    expect(merged[1].collegiateDevices).toBeUndefined()
   })
 })

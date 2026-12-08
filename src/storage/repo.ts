@@ -5,6 +5,7 @@ import {
   type DeviceLocal,
   type Entry,
   type ExportBundle,
+  type MwDictSource,
   type Occurrence,
   type SyncedSettings,
   type UsageRecord,
@@ -121,7 +122,13 @@ export async function updateDeviceLocal(update?: (local: DeviceLocal) => void): 
 export async function getSyncedSettings(): Promise<SyncedSettings> {
   const db = await getDB()
   const existing = await db.get('settings', 'synced')
-  if (existing) return existing
+  if (existing) {
+    return {
+      ...existing,
+      mwCollegiateKey: existing.mwCollegiateKey ?? '',
+      mwCollegiateKeyUpdatedAt: existing.mwCollegiateKeyUpdatedAt ?? 0
+    }
+  }
   const defaults = createDefaultSettings(0)
   try {
     await db.put('settings', defaults, 'synced')
@@ -494,16 +501,28 @@ export async function moveEntryToWordbook(
 
 // --- DictCache ---
 
-export async function getDictCache(query: string): Promise<DictCacheRecord | undefined> {
-  const db = await getDB()
-  return db.get('dictCache', query.trim().toLowerCase())
+function buildDictCacheKey(query: string, source: MwDictSource): string {
+  const clean = query.trim().toLowerCase()
+  return source === 'mw-collegiate' ? `mw-collegiate:${clean}` : clean
 }
 
-export async function putDictCache(query: string, raw: unknown): Promise<void> {
+export async function getDictCache(
+  query: string,
+  source: MwDictSource = 'mw-learners'
+): Promise<DictCacheRecord | undefined> {
+  const db = await getDB()
+  return db.get('dictCache', buildDictCacheKey(query, source))
+}
+
+export async function putDictCache(
+  query: string,
+  raw: unknown,
+  source: MwDictSource = 'mw-learners'
+): Promise<void> {
   try {
     const db = await getDB()
     await db.put('dictCache', {
-      query: query.trim().toLowerCase(),
+      query: buildDictCacheKey(query, source),
       fetchedAt: Date.now(),
       raw
     })
@@ -520,20 +539,38 @@ export async function getAllUsage(): Promise<UsageRecord[]> {
   return db.getAll('usage')
 }
 
-function totalUsage(record?: UsageRecord): number {
-  return Object.values(record?.devices ?? {}).reduce((sum, n) => sum + n, 0)
+function sumDeviceMap(devices?: Record<string, number>): number {
+  return Object.values(devices ?? {}).reduce((sum, n) => sum + n, 0)
 }
 
-export async function getTodayUsageTotal(now = new Date()): Promise<number> {
+export async function getTodayUsageTotals(
+  now = new Date()
+): Promise<{ learners: number; collegiate: number }> {
   const db = await getDB()
   const today = formatDateYYYYMMDD(now)
-  return totalUsage(await db.get('usage', today))
+  const record = await db.get('usage', today)
+  return {
+    learners: sumDeviceMap(record?.devices),
+    collegiate: sumDeviceMap(record?.collegiateDevices)
+  }
 }
 
-export async function incrementTodayUsage(now = new Date()): Promise<
+export async function getTodayUsageTotal(
+  now = new Date(),
+  source: MwDictSource = 'mw-learners'
+): Promise<number> {
+  const totals = await getTodayUsageTotals(now)
+  return source === 'mw-collegiate' ? totals.collegiate : totals.learners
+}
+
+export async function incrementTodayUsage(
+  source: MwDictSource = 'mw-learners',
+  now = new Date()
+): Promise<
   { kind: 'counted' | 'local_limit'; todayTotal: number } | { kind: 'server_limit' }
 > {
   const today = formatDateYYYYMMDD(now)
+  const isCollegiate = source === 'mw-collegiate'
   try {
     const db = await getDB()
     const tx = db.transaction(['local', 'usage', 'outbox'], 'readwrite')
@@ -543,7 +580,10 @@ export async function incrementTodayUsage(now = new Date()): Promise<
       local = createDeviceLocal()
       await localStore.put(local, 'device')
     }
-    if (local.mwQuotaBlockedDate === today) {
+    const blockedDate = isCollegiate
+      ? local.mwCollegiateQuotaBlockedDate
+      : local.mwQuotaBlockedDate
+    if (blockedDate === today) {
       await tx.done
       return { kind: 'server_limit' }
     }
@@ -552,19 +592,31 @@ export async function incrementTodayUsage(now = new Date()): Promise<
       date: today,
       devices: {}
     }
-    const todayTotal = totalUsage(existing)
+    const bucket = isCollegiate ? (existing.collegiateDevices ?? {}) : existing.devices
+    const todayTotal = sumDeviceMap(bucket)
     if (todayTotal >= DAILY_MW_HARD_LIMIT) {
       await tx.done
       return { kind: 'local_limit', todayTotal }
     }
-    const nextCount = (existing.devices[local.deviceId] ?? 0) + 1
-    const updated: UsageRecord = {
-      date: today,
-      devices: {
-        ...existing.devices,
-        [local.deviceId]: nextCount
-      }
-    }
+    const nextCount = (bucket[local.deviceId] ?? 0) + 1
+    const updated: UsageRecord = isCollegiate
+      ? {
+          ...existing,
+          date: today,
+          devices: existing.devices ?? {},
+          collegiateDevices: {
+            ...bucket,
+            [local.deviceId]: nextCount
+          }
+        }
+      : {
+          ...existing,
+          date: today,
+          devices: {
+            ...bucket,
+            [local.deviceId]: nextCount
+          }
+        }
     await Promise.all([
       tx.done,
       usage.put(updated),

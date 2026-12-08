@@ -13,7 +13,7 @@ import {
   getAllEntries,
   getAllWordbooks,
   getSyncedSettings,
-  getTodayUsageTotal
+  getTodayUsageTotals
 } from '../storage/repo'
 import type { StorageUnavailableError } from '../storage/db'
 
@@ -21,6 +21,7 @@ export const wordbooksSignal = signal<WordbookMeta[]>([])
 export const entriesSignal = signal<Entry[]>([])
 export const settingsSignal = signal<SyncedSettings>(createDefaultSettings())
 export const todayUsageSignal = signal<number>(0)
+export const todayCollegiateUsageSignal = signal<number>(0)
 export const syncStatusSignal = signal<SyncStatusInfo>({
   kind: 'unconfigured',
   pendingCount: 0,
@@ -60,12 +61,13 @@ export async function refreshAppState(ensureDefault = false): Promise<void> {
     getAllWordbooks(false),
     getAllEntries(false),
     getSyncedSettings(),
-    getTodayUsageTotal()
+    getTodayUsageTotals()
   ])
   wordbooksSignal.value = wordbooks
   entriesSignal.value = entries
   settingsSignal.value = settings
-  todayUsageSignal.value = todayUsage
+  todayUsageSignal.value = todayUsage.learners
+  todayCollegiateUsageSignal.value = todayUsage.collegiate
   applyAppearanceVars(settings)
 }
 

@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
-import type { DictData, Entry, Occurrence, OccurrenceSense } from '../../core/types'
-import { lookupMerriamWebster } from '../../dict/mw'
+import type {
+  DictData,
+  Entry,
+  MwDictSource,
+  Occurrence,
+  OccurrenceSense
+} from '../../core/types'
+import { lookupMerriamWebster, MW_SOURCE_LABELS } from '../../dict/mw'
 import {
   deleteEntry,
   getEntriesByWordbookAndKey,
@@ -193,12 +199,19 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
   }
 
   // --- Re-query / Manual dict ---
-  const handleRequery = async () => {
+  const handleRequery = async (forcedSource?: MwDictSource) => {
     const q = queryInput.trim().toLowerCase()
     if (!q) return
     setRequerying(true)
     try {
-      const res = await lookupMerriamWebster(q, settingsSignal.value.mwKey)
+      const res = await lookupMerriamWebster(
+        q,
+        {
+          learnersKey: settingsSignal.value.mwKey,
+          collegiateKey: settingsSignal.value.mwCollegiateKey
+        },
+        forcedSource ? { source: forcedSource } : undefined
+      )
       if (res.kind === 'error') {
         showToast(res.message)
         return
@@ -215,7 +228,9 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
         await saveEntry(updated, true)
         await refreshAppState()
         setEntry(updated)
-        showToast('已更新词典释义。')
+        const srcLabel =
+          res.dict.source === 'manual' ? '手动释义' : MW_SOURCE_LABELS[res.dict.source]
+        showToast(`已更新词典释义（${srcLabel}）。`)
       } else {
         const updated: Entry = {
           ...entry,
@@ -340,6 +355,9 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
   }
 
   const primaryAudio = entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
+  const hasLearnersKey = Boolean(settingsSignal.value.mwKey.trim())
+  const hasCollegiateKey = Boolean((settingsSignal.value.mwCollegiateKey ?? '').trim())
+  const hasBothKeys = hasLearnersKey && hasCollegiateKey
 
   return (
     <div class="stack">
@@ -512,7 +530,16 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
       {/* Dictionary Info */}
       <div class="card stack-sm">
         <div class="row-between">
-          <h2 class="section-title" style="margin: 0">词典信息</h2>
+          <div class="row">
+            <h2 class="section-title" style="margin: 0">词典信息</h2>
+            {entry.dict && (
+              <span class="badge badge-primary">
+                {entry.dict.source === 'manual'
+                  ? '手动释义'
+                  : MW_SOURCE_LABELS[entry.dict.source]}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             class="btn btn-sm"
@@ -538,6 +565,24 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
           >
             {requerying ? '查询中…' : '重新查词'}
           </button>
+          {hasBothKeys && (
+            <button
+              type="button"
+              class="btn btn-sm"
+              disabled={requerying}
+              onClick={() =>
+                void handleRequery(
+                  entry.dict?.source === 'mw-collegiate'
+                    ? 'mw-learners'
+                    : 'mw-collegiate'
+                )
+              }
+            >
+              {entry.dict?.source === 'mw-collegiate'
+                ? "改用 Learner's"
+                : '改用 Collegiate'}
+            </button>
+          )}
         </div>
 
         {showManualDict && (
