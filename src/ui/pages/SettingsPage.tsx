@@ -10,8 +10,10 @@ import {
   MIN_FONT_SIZE,
   MIN_MAX_WIDTH,
   MIN_REQUEST_RETENTION,
-  type ExportBundle
+  type ExportBundle,
+  type UiLang
 } from '../../core/types'
+import { setUiLang, useI18n } from '../../i18n'
 import {
   clearAllLocalData,
   exportAllDataBundle,
@@ -35,10 +37,10 @@ import {
   wordbooksSignal
 } from '../state'
 
-const APP_VERSION = '1.0.0'
+const APP_VERSION = '2.0.0'
 
-function formatTime(ms: number): string {
-  if (!ms) return '尚未同步'
+function formatTime(ms: number, neverText: string): string {
+  if (!ms) return neverText
   const d = new Date(ms)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
@@ -47,6 +49,7 @@ function formatTime(ms: number): string {
 }
 
 export function SettingsPage() {
+  const { lang: uiLang, m } = useI18n()
   const settings = settingsSignal.value
   const syncStatus = syncStatusSignal.value
   const todayUsage = todayUsageSignal.value
@@ -113,14 +116,18 @@ export function SettingsPage() {
     }
     const complete = github.owner && github.repo && github.token
     if (action === 'test' && !complete) {
-      setConnMsg({ ok: false, text: '请先填写 owner、repo 与 Fine-grained PAT。' })
+      setConnMsg({ ok: false, text: m.githubMissingFields })
       return
     }
     setGithubAction(action)
     setConnMsg(null)
     try {
       if (complete) {
-        const { defaultBranch } = await testGitHubConnection(github.owner, github.repo, github.token)
+        const { defaultBranch } = await testGitHubConnection(
+          github.owner,
+          github.repo,
+          github.token
+        )
         if (action === 'test') {
           github.branch = defaultBranch
         }
@@ -131,14 +138,14 @@ export function SettingsPage() {
       await syncEngine.refreshStatus()
       if (action === 'test') {
         setBranch(github.branch)
-        setConnMsg({ ok: true, text: `连接成功！已读取默认分支：${github.branch}（私有仓库）` })
+        setConnMsg({ ok: true, text: m.githubTestSuccess(github.branch) })
       } else {
-        showToast('已保存本机 GitHub 同步配置。')
+        showToast(m.githubSavedToast)
       }
     } catch (err) {
       setConnMsg({
         ok: false,
-        text: err instanceof Error ? err.message : 'GitHub 同步配置验证或保存失败。'
+        text: err instanceof Error ? err.message : m.githubFailFallback
       })
     } finally {
       setGithubAction(null)
@@ -156,7 +163,8 @@ export function SettingsPage() {
       {
         ...current,
         mwKey: nextLearners,
-        mwKeyUpdatedAt: learnersChanged || !collegiateChanged ? now : current.mwKeyUpdatedAt,
+        mwKeyUpdatedAt:
+          learnersChanged || !collegiateChanged ? now : current.mwKeyUpdatedAt,
         mwCollegiateKey: nextCollegiate,
         mwCollegiateKeyUpdatedAt:
           collegiateChanged || !learnersChanged
@@ -166,7 +174,7 @@ export function SettingsPage() {
       true
     )
     await refreshAppState()
-    showToast('已保存韦氏词典密钥。')
+    showToast(m.savedMwKeysToast)
   }
 
   const handleSaveFsrs = async () => {
@@ -188,7 +196,7 @@ export function SettingsPage() {
       true
     )
     await refreshAppState()
-    showToast('已更新 FSRS 复习参数。')
+    showToast(m.savedFsrsToast)
   }
 
   const updateLabels = async (nextItems: string[]) => {
@@ -210,12 +218,12 @@ export function SettingsPage() {
     const clean = newLabel.trim()
     if (!clean) return
     if (settings.savedLabels.items.includes(clean)) {
-      showToast('该标签已存在。')
+      showToast(m.labelExistsToast)
       return
     }
     await updateLabels([...settings.savedLabels.items, clean])
     setNewLabel('')
-    showToast('已添加常用标签。')
+    showToast(m.labelAddedToast)
   }
 
   const handleSaveRenameLabel = async (idx: number) => {
@@ -226,13 +234,13 @@ export function SettingsPage() {
     )
     await updateLabels(Array.from(new Set(next)))
     setRenamingIdx(null)
-    showToast('已重命名标签。')
+    showToast(m.labelRenamedToast)
   }
 
   const handleDeleteLabel = async (idx: number) => {
     const next = settings.savedLabels.items.filter((_, i) => i !== idx)
     await updateLabels(next)
-    showToast('已删除标签。')
+    showToast(m.labelDeletedToast)
   }
 
   const handleSaveAppearance = async (nextFontSize: number, nextMaxWidth: number) => {
@@ -260,7 +268,7 @@ export function SettingsPage() {
       JSON.stringify(bundle, null, 2),
       'application/json;charset=utf-8'
     )
-    showToast('已导出全部数据 JSON（不含 GitHub 令牌）。')
+    showToast(m.exportedJsonToast)
   }
 
   const handleImportJson = async (file: File) => {
@@ -269,17 +277,17 @@ export function SettingsPage() {
       const parsed = JSON.parse(text) as ExportBundle
       await importDataBundle(parsed)
       await refreshAppState(true)
-      showToast('已按同步合并规则导入备份数据。')
+      showToast(m.importedJsonToast)
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导入失败，请检查 JSON 格式。')
+      showToast(err instanceof Error ? err.message : m.importFailFallback)
     }
   }
 
   const handleExportAllCsv = () => {
     const wbMap = new Map(wordbooksSignal.value.map((w) => [w.id, w.name]))
-    const csv = exportEntriesToCsv(entriesSignal.value, wbMap)
-    downloadTextFile('全部生词.csv', csv, 'text/csv;charset=utf-8')
-    showToast('已导出全部生词 CSV。')
+    const csv = exportEntriesToCsv(entriesSignal.value, wbMap, uiLang)
+    downloadTextFile(m.exportAllCsvFile, csv, 'text/csv;charset=utf-8')
+    showToast(m.exportedAllCsvToast)
   }
 
   const handleClearLocal = async () => {
@@ -287,21 +295,21 @@ export function SettingsPage() {
     setConfirmClear(false)
     await refreshAppState(true)
     await syncEngine.refreshStatus()
-    showToast('已清除本机全部数据。')
+    showToast(m.clearedLocalToast)
   }
 
   return (
     <div class="stack">
       <div class="page-header">
-        <h1 class="page-title">设置</h1>
+        <h1 class="page-title">{m.settingsTitle}</h1>
       </div>
 
       {/* 1. Sync */}
       <section class="card stack-sm">
-        <h2 class="section-title">同步（GitHub 私有数据仓库）</h2>
+        <h2 class="section-title">{m.syncSectionTitle}</h2>
         <div class="row-between small">
-          <span>上次同步时间：{formatTime(syncStatus.lastSyncAt)}</span>
-          <span class="muted">默认分支：{branch}</span>
+          <span>{m.lastSyncTime(formatTime(syncStatus.lastSyncAt, m.neverSynced))}</span>
+          <span class="muted">{m.defaultBranch(branch)}</span>
         </div>
         {syncStatus.kind === 'error' && syncStatus.errorMessage && (
           <div class="alert alert-danger">{syncStatus.errorMessage}</div>
@@ -313,7 +321,7 @@ export function SettingsPage() {
         )}
         <div class="row">
           <div class="field" style="flex: 1; min-width: 140px">
-            <label class="field-label">GitHub 用户名（owner）</label>
+            <label class="field-label">{m.githubOwnerLabel}</label>
             <input
               class="input"
               value={owner}
@@ -321,17 +329,17 @@ export function SettingsPage() {
             />
           </div>
           <div class="field" style="flex: 1; min-width: 140px">
-            <label class="field-label">私有数据仓库名（repo）</label>
+            <label class="field-label">{m.githubRepoLabel}</label>
             <input
               class="input"
-              placeholder="如 context-vocab-data"
+              placeholder={m.githubRepoPlaceholder}
               value={repo}
               onInput={(e) => setRepo((e.target as HTMLInputElement).value)}
             />
           </div>
         </div>
         <div class="field">
-          <label class="field-label">Fine-grained PAT（仅存本机，永不同步）</label>
+          <label class="field-label">{m.githubTokenLabel}</label>
           <input
             type="password"
             class="input"
@@ -346,7 +354,7 @@ export function SettingsPage() {
             disabled={githubAction !== null}
             onClick={() => void handleGithubConfig('test')}
           >
-            {githubAction === 'test' ? '测试中…' : '测试连接'}
+            {githubAction === 'test' ? m.testing : m.testConnection}
           </button>
           <button
             type="button"
@@ -354,7 +362,7 @@ export function SettingsPage() {
             disabled={githubAction !== null}
             onClick={() => void handleGithubConfig('save')}
           >
-            保存配置
+            {m.saveConfig}
           </button>
           <button
             type="button"
@@ -362,43 +370,39 @@ export function SettingsPage() {
             disabled={syncStatus.kind === 'syncing'}
             onClick={() => void syncEngine.syncNow()}
           >
-            立即同步
+            {m.syncNow}
           </button>
         </div>
         <div class="alert small">
-          <strong>仓库准备与安全说明：</strong>
+          <strong>{m.githubGuideTitle}</strong>
           <ol style="margin: 6px 0 0; padding-left: 18px">
-            <li>在 GitHub 新建一个私有仓库（建议命名为 context-vocab-data），可为空。</li>
-            <li>创建 Fine-grained personal access token：Repository access 仅选该仓库；Permissions → Contents 选 Read and write，其余不给。</li>
-            <li>令牌仅保存在本浏览器，换设备需重填；请勿在公共电脑保存。</li>
-            <li>Fine-grained PAT 通常最长有效期为 1 年，过期后同步会报 401，届时请重新生成并更新。</li>
+            <li>{m.githubGuide1}</li>
+            <li>{m.githubGuide2}</li>
+            <li>{m.githubGuide3}</li>
+            <li>{m.githubGuide4}</li>
           </ol>
         </div>
       </section>
 
       {/* 2. Dictionary */}
       <section class="card stack-sm">
-        <h2 class="section-title">词典（Merriam-Webster）</h2>
+        <h2 class="section-title">{m.dictSectionTitle}</h2>
         <div class="field">
-          <label class="field-label">
-            韦氏 Learner's API 密钥（主词典，随私有仓库同步）
-          </label>
+          <label class="field-label">{m.mwLearnersLabel}</label>
           <input
             type="password"
             class="input"
-            placeholder="日常学习首选词典，释义简明"
+            placeholder={m.mwLearnersPlaceholder}
             value={mwKey}
             onInput={(e) => setMwKey((e.target as HTMLInputElement).value)}
           />
         </div>
         <div class="field">
-          <label class="field-label">
-            韦氏 Collegiate API 密钥（备用词典，可选，随私有仓库同步）
-          </label>
+          <label class="field-label">{m.mwCollegiateLabel}</label>
           <input
             type="password"
             class="input"
-            placeholder="Learner's 查不到文学词/生僻词时自动回退补查"
+            placeholder={m.mwCollegiatePlaceholder}
             value={mwCollegiateKey}
             onInput={(e) => setMwCollegiateKey((e.target as HTMLInputElement).value)}
           />
@@ -409,48 +413,32 @@ export function SettingsPage() {
             class="btn btn-primary"
             onClick={() => void handleSaveMwKey()}
           >
-            保存词典密钥
+            {m.saveDictKeys}
           </button>
         </div>
         <div class="stack-sm" style="gap: 4px">
           <div class="small">
-            今日 Learner's 全部设备合计用量：<strong>{todayUsage}</strong> /{' '}
-            {DAILY_MW_HARD_LIMIT} 次
+            {m.learnersUsageToday(todayUsage, DAILY_MW_HARD_LIMIT)}
           </div>
           {(Boolean(settings.mwCollegiateKey?.trim()) || todayCollegiateUsage > 0) && (
             <div class="small">
-              今日 Collegiate 全部设备合计用量：<strong>{todayCollegiateUsage}</strong> /{' '}
-              {DAILY_MW_HARD_LIMIT} 次
+              {m.collegiateUsageToday(todayCollegiateUsage, DAILY_MW_HARD_LIMIT)}
             </div>
           )}
         </div>
-        <div class="small muted">
-          免费密钥可在 dictionaryapi.com 免费申请（同一账号可申请 2 个 API，每个密钥每日 1000 次非商业请求）。优先查询{' '}
-          <a
-            href="https://www.learnersdictionary.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Merriam-Webster's Learner's Dictionary
-          </a>
-          ，查不到或额度用尽时自动回退至{' '}
-          <a
-            href="https://www.merriam-webster.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Merriam-Webster's Collegiate® Dictionary
-          </a>
-          。
-        </div>
+        <div class="small muted">{m.mwFootnote}</div>
       </section>
 
       {/* 3. Review FSRS */}
       <section class="card stack-sm">
-        <h2 class="section-title">复习（FSRS 参数）</h2>
+        <h2 class="section-title">{m.fsrsSectionTitle}</h2>
         <div class="field">
           <label class="field-label">
-            目标记忆保留率（{MIN_REQUEST_RETENTION}–{MAX_REQUEST_RETENTION}，当前 {retention.toFixed(2)}）
+            {m.fsrsRetentionLabel(
+              MIN_REQUEST_RETENTION,
+              MAX_REQUEST_RETENTION,
+              retention.toFixed(2)
+            )}
           </label>
           <input
             type="range"
@@ -464,7 +452,7 @@ export function SettingsPage() {
           />
         </div>
         <div class="field">
-          <label class="field-label">最大复习间隔天数（默认 36500）</label>
+          <label class="field-label">{m.fsrsMaxIntervalLabel}</label>
           <input
             type="number"
             class="input"
@@ -482,19 +470,19 @@ export function SettingsPage() {
             class="btn btn-primary"
             onClick={() => void handleSaveFsrs()}
           >
-            保存复习参数
+            {m.saveFsrsBtn}
           </button>
         </div>
       </section>
 
       {/* 4. Saved Labels */}
       <section class="card stack-sm">
-        <h2 class="section-title">常用来源标签（多端同步）</h2>
+        <h2 class="section-title">{m.labelsSectionTitle}</h2>
         <div class="row">
           <input
             class="input"
             style="flex: 1"
-            placeholder="新增常用来源标签，如：经济学人、美剧台词"
+            placeholder={m.addLabelPlaceholder}
             value={newLabel}
             onInput={(e) => setNewLabel((e.target as HTMLInputElement).value)}
           />
@@ -503,11 +491,11 @@ export function SettingsPage() {
             class="btn btn-primary"
             onClick={() => void handleAddLabel()}
           >
-            新增
+            {m.addBtn}
           </button>
         </div>
         {settings.savedLabels.items.length === 0 ? (
-          <div class="small muted">暂无已保存的常用标签。</div>
+          <div class="small muted">{m.noSavedLabels}</div>
         ) : (
           <div class="stack-sm" style="gap: 6px">
             {settings.savedLabels.items.map((lbl, idx) => (
@@ -527,14 +515,14 @@ export function SettingsPage() {
                       class="btn btn-sm btn-primary"
                       onClick={() => void handleSaveRenameLabel(idx)}
                     >
-                      保存
+                      {m.save}
                     </button>
                     <button
                       type="button"
                       class="btn btn-sm"
                       onClick={() => setRenamingIdx(null)}
                     >
-                      取消
+                      {m.cancel}
                     </button>
                   </div>
                 ) : (
@@ -549,14 +537,14 @@ export function SettingsPage() {
                           setRenameValue(lbl)
                         }}
                       >
-                        重命名
+                        {m.rename}
                       </button>
                       <button
                         type="button"
                         class="btn btn-sm btn-danger-outline"
                         onClick={() => void handleDeleteLabel(idx)}
                       >
-                        删除
+                        {m.delete}
                       </button>
                     </div>
                   </>
@@ -567,12 +555,26 @@ export function SettingsPage() {
         )}
       </section>
 
-      {/* 5. Appearance */}
+      {/* 5. Language & Appearance */}
       <section class="card stack-sm">
-        <h2 class="section-title">外观</h2>
+        <h2 class="section-title">{m.appearanceSectionTitle}</h2>
+        <div class="field">
+          <label class="field-label">{m.uiLangLabel}</label>
+          <select
+            class="select"
+            style="max-width: 240px"
+            value={uiLang}
+            onChange={(e) =>
+              void setUiLang((e.target as HTMLSelectElement).value as UiLang)
+            }
+          >
+            <option value="zh">{m.uiLangZh}</option>
+            <option value="en">{m.uiLangEn}</option>
+          </select>
+        </div>
         <div class="field">
           <label class="field-label">
-            字号（{MIN_FONT_SIZE}–{MAX_FONT_SIZE}px，当前 {fontSize}px）
+            {m.fontSizeLabel(MIN_FONT_SIZE, MAX_FONT_SIZE, fontSize)}
           </label>
           <input
             type="range"
@@ -590,7 +592,7 @@ export function SettingsPage() {
         </div>
         <div class="field">
           <label class="field-label">
-            电脑端主内容区最大宽（{MIN_MAX_WIDTH}–{MAX_MAX_WIDTH}px，当前 {maxWidth}px）
+            {m.maxWidthLabel(MIN_MAX_WIDTH, MAX_MAX_WIDTH, maxWidth)}
           </label>
           <input
             type="range"
@@ -610,21 +612,21 @@ export function SettingsPage() {
 
       {/* 6. Data */}
       <section class="card stack-sm">
-        <h2 class="section-title">数据备份与管理</h2>
+        <h2 class="section-title">{m.dataSectionTitle}</h2>
         <div class="row">
           <button
             type="button"
             class="btn"
             onClick={() => void handleExportJson()}
           >
-            导出全部数据 JSON
+            {m.exportJsonBtn}
           </button>
           <button
             type="button"
             class="btn"
             onClick={() => fileInputRef.current?.click()}
           >
-            导入数据 JSON
+            {m.importJsonBtn}
           </button>
           <input
             ref={fileInputRef}
@@ -640,36 +642,65 @@ export function SettingsPage() {
             }}
           />
           <button type="button" class="btn" onClick={handleExportAllCsv}>
-            导出全部 CSV
+            {m.exportAllCsvBtn}
           </button>
           <button
             type="button"
             class="btn btn-danger-outline"
             onClick={() => setConfirmClear(true)}
           >
-            清除本机数据
+            {m.clearLocalBtn}
           </button>
         </div>
-        <div class="small muted">
-          导出的 JSON 不含 GitHub 令牌；导入时会按同步合并规则与现有数据合并，不会直接覆盖较新记录。
-        </div>
+        <div class="small muted">{m.dataBackupHint}</div>
       </section>
 
-      {/* 7. About */}
+      {/* 7. About & Licenses */}
       <section class="card stack-sm">
-        <h2 class="section-title">关于</h2>
-        <div class="small">版本：v{APP_VERSION}</div>
+        <h2 class="section-title">{m.aboutSectionTitle}</h2>
+        <div class="small">{m.versionLabel(APP_VERSION)}</div>
         <div class="small muted">
-          <strong>PWA 安装与离线提示：</strong>
-          在 iOS Safari 中点击底部「分享」→「添加到主屏幕」，或在桌面浏览器地址栏安装为应用，即可离线打开、录入待补查生词与背词。请注意：iOS Safari 若未添加到主屏幕，超过 7 天未访问可能会清理浏览器本地数据，建议同时配置 GitHub 私有仓库同步。
+          <strong>{m.pwaHintTitle}</strong>
+          {m.pwaHintBody}
+        </div>
+        <div class="alert small" style="margin-top: 4px">
+          <div>
+            <strong>Words.hk (粵典) Open Data Notice:</strong> Cantonese dictionary
+            entries and bilingual examples are derived from{' '}
+            <a
+              href="https://words.hk/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              words.hk
+            </a>{' '}
+            (Hong Kong Lexicography Limited) and used under the{' '}
+            <a
+              href="https://words.hk/base/hoifong/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Non-Commercial Open Data License 1.0
+            </a>
+            . Provided as-is without warranty; non-commercial use only. Credits to
+            all contributors listed in{' '}
+            <a
+              href="https://words.hk/base/hoifong/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              words.hk Special Thanks
+            </a>
+            .
+          </div>
         </div>
       </section>
 
       <ConfirmDialog
         open={confirmClear}
-        title="清除本机数据"
-        message="确定要清除本浏览器中的全部单词本、生词、设置与同步令牌吗？未同步到 GitHub 的改动将无法恢复。"
-        confirmLabel="确认清除"
+        title={m.clearLocalConfirmTitle}
+        message={m.clearLocalConfirmMsg}
+        confirmLabel={m.confirmClearBtn}
         danger
         onConfirm={() => void handleClearLocal()}
         onCancel={() => setConfirmClear(false)}

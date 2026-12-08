@@ -1,4 +1,4 @@
-import { DAILY_MW_HARD_LIMIT, type Entry } from '../core/types'
+import { DAILY_MW_HARD_LIMIT, getEntryLang, type Entry } from '../core/types'
 import {
   getAllEntries,
   getSyncedSettings,
@@ -63,8 +63,10 @@ export async function runPendingBackfill(
 
   const allEntries = await getAllEntries(false)
   const pending: Entry[] = targetEntryId
-    ? allEntries.filter((e) => e.id === targetEntryId)
-    : allEntries.filter((e) => e.status === 'pending')
+    ? allEntries.filter(
+        (e) => e.id === targetEntryId && getEntryLang(e) === 'en'
+      )
+    : allEntries.filter((e) => e.status === 'pending' && getEntryLang(e) === 'en')
 
   if (pending.length === 0) {
     return { processed: 0, found: 0, notfound: 0, quotaWarning: false }

@@ -97,4 +97,50 @@ describe('CSV export', () => {
     expect(csv).toContain('专业词汇,latency,noun,,delay before transfer; dormant state,,,,,')
     expect(csv.endsWith(',认读')).toBe(true)
   })
+
+  it('exports Cantonese entries and English UI CSV headers with localized POS and stages', () => {
+    const wbMap = new Map<string, string>([['wb-yue', 'Cantonese Notes']])
+    const yueEntry: Entry = {
+      id: 'e-yue-1',
+      wordbookId: 'wb-yue',
+      lang: 'yue',
+      key: '尾班車',
+      status: 'ok',
+      query: '尾班車',
+      dict: {
+        source: 'wordshk',
+        fetchedAt: 1000,
+        headword: '尾班車',
+        items: [
+          {
+            entryId: 'whk:122043',
+            hw: '尾班車',
+            fl: '名詞',
+            posTags: ['名詞'],
+            labelTags: ['俚語'],
+            ipa: 'mei5 baan1 ce1',
+            defs: ['the last scheduled train, bus, etc.']
+          }
+        ]
+      },
+      metaUpdatedAt: 1000,
+      occurrences: [],
+      card: { ...createInitialCardState(1000), stage: 'spelling' },
+      createdAt: new Date('2026-12-08T10:00:00Z').getTime()
+    }
+
+    const csvEn = exportEntriesToCsv([yueEntry], wbMap, 'en')
+    const linesEn = csvEn.slice(1).split('\r\n')
+    expect(linesEn[0]).toBe(
+      'Wordbook,Entry,POS,Pronunciation,Definition,Context,Translation,Source Label,Note,Created At,Stage'
+    )
+    expect(csvEn).toContain(
+      'Cantonese Notes,尾班車,noun · slang,mei5 baan1 ce1,"the last scheduled train, bus, etc."'
+    )
+    expect(csvEn.endsWith(',Jyutping')).toBe(true)
+
+    const csvZh = exportEntriesToCsv([yueEntry], wbMap, 'zh')
+    expect(csvZh).toContain(',名词 · 俚语,mei5 baan1 ce1,')
+    expect(csvZh.endsWith(',粤拼认读')).toBe(true)
+  })
 })

@@ -1,9 +1,11 @@
 import { useState } from 'preact/hooks'
-import type { DictData } from '../../core/types'
+import type { DictData, TargetLang } from '../../core/types'
+import { useI18n } from '../../i18n'
 
 interface ManualDictEditorProps {
   initialHeadword: string
   initialDict?: DictData
+  lang?: TargetLang
   onSave: (dict: DictData) => void
   onCancel: () => void
 }
@@ -11,9 +13,11 @@ interface ManualDictEditorProps {
 export function ManualDictEditor({
   initialHeadword,
   initialDict,
+  lang = 'en',
   onSave,
   onCancel
 }: ManualDictEditorProps) {
+  const { m } = useI18n()
   const first = initialDict?.items[0]
   const [hw, setHw] = useState(first?.hw || initialHeadword)
   const [fl, setFl] = useState(first?.fl || '')
@@ -27,17 +31,18 @@ export function ManualDictEditor({
       .map((s) => s.trim())
       .filter(Boolean)
     if (defs.length === 0) {
-      setError('请至少填写一条释义（每行一条）。')
+      setError(m.manualDefsRequired)
       return
     }
     const cleanHw = hw.trim() || initialHeadword
+    const normalizedHw = lang === 'yue' ? cleanHw : cleanHw.toLowerCase()
     const dict: DictData = {
       source: 'manual',
       fetchedAt: Date.now(),
-      headword: cleanHw.toLowerCase(),
+      headword: normalizedHw,
       items: [
         {
-          entryId: `manual:${cleanHw.toLowerCase()}`,
+          entryId: `manual:${normalizedHw}`,
           hw: cleanHw,
           fl: fl.trim(),
           ipa: ipa.trim() || undefined,
@@ -50,10 +55,10 @@ export function ManualDictEditor({
 
   return (
     <div class="card stack-sm" style="background: var(--surface-subtle)">
-      <strong>手动录入释义</strong>
+      <strong>{m.manualDictTitle}</strong>
       {error && <div class="alert alert-danger">{error}</div>}
       <div class="field">
-        <label class="field-label">词头</label>
+        <label class="field-label">{m.manualHeadword}</label>
         <input
           class="input"
           value={hw}
@@ -62,40 +67,46 @@ export function ManualDictEditor({
       </div>
       <div class="row">
         <div class="field" style="flex: 1; min-width: 120px">
-          <label class="field-label">词性（可选）</label>
+          <label class="field-label">{m.manualPosOptional}</label>
           <input
             class="input"
-            placeholder="如 noun / verb / phrasal verb"
+            placeholder={
+              lang === 'yue' ? m.manualPosPlaceholderYue : m.manualPosPlaceholderEn
+            }
             value={fl}
             onInput={(e) => setFl((e.target as HTMLInputElement).value)}
           />
         </div>
         <div class="field" style="flex: 1; min-width: 120px">
-          <label class="field-label">音标 IPA（可选）</label>
+          <label class="field-label">
+            {lang === 'yue' ? m.manualPronYue : m.manualPronEn}
+          </label>
           <input
             class="input"
-            placeholder="如 ˈpɪk ˈʌp"
+            placeholder={
+              lang === 'yue' ? m.manualPronPlaceholderYue : m.manualPronPlaceholderEn
+            }
             value={ipa}
             onInput={(e) => setIpa((e.target as HTMLInputElement).value)}
           />
         </div>
       </div>
       <div class="field">
-        <label class="field-label">释义（每行一条）</label>
+        <label class="field-label">{m.manualDefsLabel}</label>
         <textarea
           class="textarea"
           style="min-height: 80px"
-          placeholder="输入一条或多条释义，每行一条"
+          placeholder={m.manualDefsPlaceholder}
           value={defsText}
           onInput={(e) => setDefsText((e.target as HTMLTextAreaElement).value)}
         />
       </div>
       <div class="row" style="justify-content: flex-end">
         <button type="button" class="btn btn-sm" onClick={onCancel}>
-          取消
+          {m.cancel}
         </button>
         <button type="button" class="btn btn-sm btn-primary" onClick={handleSubmit}>
-          应用释义
+          {m.applyDict}
         </button>
       </div>
     </div>

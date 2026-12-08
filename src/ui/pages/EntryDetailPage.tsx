@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
-import type {
-  DictData,
-  Entry,
-  MwDictSource,
-  Occurrence,
-  OccurrenceSense
+import {
+  getEntryLang,
+  getWordbookLang,
+  type DictData,
+  type Entry,
+  type MwDictSource,
+  type Occurrence,
+  type OccurrenceSense
 } from '../../core/types'
+import { formatDictItemPos } from '../../core/wordshkTags'
 import { lookupMerriamWebster, MW_SOURCE_LABELS } from '../../dict/mw'
+import { lookupWordshk } from '../../dict/wordshk'
+import { useI18n } from '../../i18n'
 import {
   deleteEntry,
   getEntriesByWordbookAndKey,
@@ -41,6 +46,7 @@ function formatDateTime(ms: number): string {
 }
 
 export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
+  const { lang: uiLang, m } = useI18n()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -86,21 +92,25 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
   }, [entryId])
 
   if (loading) {
-    return <div class="card muted">加载中…</div>
+    return <div class="card muted">{m.loading}</div>
   }
 
   if (!entry) {
     return (
       <div class="card stack-sm">
-        <strong>找不到该生词条目</strong>
+        <strong>{m.entryNotFound}</strong>
         <button type="button" class="btn" onClick={() => navigate('/wordbooks')}>
-          返回单词本
+          {m.backToWordbooks}
         </button>
       </div>
     )
   }
 
-  const wordbooks = wordbooksSignal.value
+  const entryLang = getEntryLang(entry)
+  const isYue = entryLang === 'yue'
+  const sameLangWordbooks = wordbooksSignal.value.filter(
+    (wb) => getWordbookLang(wb) === entryLang
+  )
   const activeOccurrences = entry.occurrences.filter((o) => !o.deleted)
 
   const selectedSensesAll: OccurrenceSense[] = []
@@ -117,15 +127,18 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     }
   }
 
+  const normalizeKey = (raw: string) =>
+    isYue ? raw.trim() : raw.trim().toLowerCase()
+
   // --- Key edit with duplicate check ---
   const handleSaveKeyClick = async () => {
-    const clean = keyInput.trim().toLowerCase()
+    const clean = normalizeKey(keyInput)
     if (!clean) {
-      showToast('条目键不能为空。')
+      showToast(m.entryKeyEmpty)
       return
     }
     const matches = (await getEntriesByWordbookAndKey(entry.wordbookId, clean)).filter(
-      (m) => m.id !== entry.id
+      (item) => item.id !== entry.id
     )
     if (matches.length > 0) {
       setKeyConflictTargets(matches)
@@ -145,11 +158,11 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await refreshAppState()
     setEntry(updated)
     setEditingKey(false)
-    showToast('已更新条目键。')
+    showToast(m.updatedKeyToast)
   }
 
   const handleKeepIndependentKey = async () => {
-    const clean = keyInput.trim().toLowerCase()
+    const clean = normalizeKey(keyInput)
     if (clean === entry.key) {
       setKeyConflictTargets([])
       setEditingKey(false)
@@ -165,14 +178,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     setEntry(updated)
     setKeyConflictTargets([])
     setEditingKey(false)
-    showToast('已更新条目键并保持独立条目。')
+    showToast(m.updatedKeyKeepToast)
   }
 
   const handleMergeIntoTarget = async (targetId: string) => {
     const merged = await mergeEntriesInSameWordbook(entry.id, targetId)
     await refreshAppState()
     setKeyConflictTargets([])
-    showToast('已合并到已有条目。')
+    showToast(m.mergedToTargetToast)
     navigate(`/entries/${encodeURIComponent(merged.id)}`)
   }
 
@@ -186,7 +199,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     }
     const moved = await moveEntryToWordbook(entry.id, moveTargetWbId)
     await refreshAppState()
-    showToast('已移动到目标单词本。')
+    showToast(m.movedToast)
     navigate(`/entries/${encodeURIComponent(moved.id)}`)
   }
 
@@ -194,16 +207,54 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     const moved = await moveEntryToWordbook(entry.id, moveTargetWbId, mergeTargetId)
     await refreshAppState()
     setMoveConflictTargets([])
-    showToast(mergeTargetId ? '已移动并合并到目标条目。' : '已移动到目标单词本（保持独立）。')
+    showToast(mergeTargetId ? m.movedMergedToast : m.movedIndependentToast)
     navigate(`/entries/${encodeURIComponent(moved.id)}`)
   }
 
   // --- Re-query / Manual dict ---
   const handleRequery = async (forcedSource?: MwDictSource) => {
-    const q = queryInput.trim().toLowerCase()
+    const q = isYue ? queryInput.trim() : queryInput.trim().toLowerCase()
     if (!q) return
     setRequerying(true)
     try {
+      if (isYue) {
+        const res = await lookupWordshk(q)
+        if (res.kind === 'error') {
+          showToast(res.message)
+          return
+        }
+        const now = Date.now()
+        if (res.kind === 'ok') {
+          const updated: Entry = {
+            ...entry,
+            query: q,
+            status: 'ok',
+            dict: res.dict,
+            metaUpdatedAt: now
+          }
+          await saveEntry(updated, true)
+          await refreshAppState()
+          setEntry(updated)
+          showToast(m.dictUpdatedToast(m.sourceWordshk))
+        } else {
+          const updated: Entry = {
+            ...entry,
+            query: q,
+            status: 'notfound',
+            metaUpdatedAt: now
+          }
+          await saveEntry(updated, true)
+          await refreshAppState()
+          setEntry(updated)
+          showToast(
+            res.kind === 'suggestions'
+              ? m.dictSuggestionsToast(res.suggestions.slice(0, 5).join(', '))
+              : m.dictNotFoundToast
+          )
+        }
+        return
+      }
+
       const res = await lookupMerriamWebster(
         q,
         {
@@ -229,8 +280,12 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
         await refreshAppState()
         setEntry(updated)
         const srcLabel =
-          res.dict.source === 'manual' ? '手动释义' : MW_SOURCE_LABELS[res.dict.source]
-        showToast(`已更新词典释义（${srcLabel}）。`)
+          res.dict.source === 'manual'
+            ? m.sourceManual
+            : res.dict.source === 'wordshk'
+              ? m.sourceWordshk
+              : MW_SOURCE_LABELS[res.dict.source]
+        showToast(m.dictUpdatedToast(srcLabel))
       } else {
         const updated: Entry = {
           ...entry,
@@ -243,8 +298,8 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
         setEntry(updated)
         showToast(
           res.kind === 'suggestions'
-            ? `未精确匹配，建议词：${res.suggestions.slice(0, 5).join('、')}`
-            : '韦氏词典查无此词。'
+            ? m.dictSuggestionsToast(res.suggestions.slice(0, 5).join(', '))
+            : m.dictNotFoundToast
         )
       }
     } finally {
@@ -263,7 +318,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await refreshAppState()
     setEntry(updated)
     setShowManualDict(false)
-    showToast('已保存手动释义。')
+    showToast(m.savedManualDictToast)
   }
 
   // --- Reset review state ---
@@ -276,7 +331,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await refreshAppState()
     setEntry(updated)
     setConfirmReset(false)
-    showToast('已重置为新词。')
+    showToast(m.resetDoneToast)
   }
 
   // --- Delete entry ---
@@ -285,7 +340,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await deleteEntry(entry.id)
     await refreshAppState()
     setConfirmDeleteEntry(false)
-    showToast('已删除该生词条目。')
+    showToast(m.deletedEntryDetailToast)
     navigate(`/wordbooks/${encodeURIComponent(wbId)}`)
   }
 
@@ -301,9 +356,11 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
 
   const saveEditOcc = async () => {
     if (!editingOccId) return
-    const cleanParts = occParts.map((p) => p.trim()).filter(Boolean)
+    const cleanParts = isYue
+      ? [entry.key]
+      : occParts.map((p) => p.trim()).filter(Boolean)
     if (cleanParts.length === 0) {
-      showToast('拼写答案至少需要保留一段。')
+      showToast(m.spellingPartsRequired)
       return
     }
     const now = Date.now()
@@ -318,7 +375,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
         source: nextSource,
         translation: occTranslation.trim() || undefined,
         note: occNote.trim(),
-        spellingParts: cleanParts,
+        spellingParts: isYue ? o.spellingParts : cleanParts,
         senses: occSenses.length > 0 ? occSenses : undefined,
         updatedAt: now
       }
@@ -328,7 +385,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await refreshAppState()
     setEntry(updated)
     setEditingOccId(null)
-    showToast('已更新出处信息。')
+    showToast(m.updatedOccToast)
   }
 
   const handleRequestDeleteOcc = async (occId: string) => {
@@ -351,13 +408,30 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
     await refreshAppState()
     setEntry(updated)
     setDeletingLastOccId(null)
-    showToast('已删除该出处。')
+    showToast(m.deletedOccToast)
   }
 
-  const primaryAudio = entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
+  const primaryAudio = isYue
+    ? undefined
+    : entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
   const hasLearnersKey = Boolean(settingsSignal.value.mwKey.trim())
   const hasCollegiateKey = Boolean((settingsSignal.value.mwCollegiateKey ?? '').trim())
-  const hasBothKeys = hasLearnersKey && hasCollegiateKey
+  const hasBothKeys = !isYue && hasLearnersKey && hasCollegiateKey
+
+  const dictSourceLabel = (() => {
+    if (!entry.dict) return ''
+    if (entry.dict.source === 'manual') return m.sourceManual
+    if (entry.dict.source === 'wordshk') return m.sourceWordshk
+    return MW_SOURCE_LABELS[entry.dict.source]
+  })()
+
+  const stageLabel = isYue
+    ? entry.card.stage === 'spelling'
+      ? m.stageYue2Card
+      : m.stageYue1Card
+    : entry.card.stage === 'spelling'
+      ? m.stageEn2Card
+      : m.stageEn1Card
 
   return (
     <div class="stack">
@@ -367,14 +441,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
           class="btn btn-sm"
           onClick={() => navigate(`/wordbooks/${encodeURIComponent(entry.wordbookId)}`)}
         >
-          ← 返回列表
+          {m.backToList}
         </button>
         <button
           type="button"
           class="btn btn-sm btn-danger-outline"
           onClick={() => setConfirmDeleteEntry(true)}
         >
-          删除条目
+          {m.deleteEntryBtn}
         </button>
       </div>
 
@@ -384,13 +458,16 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
           {!editingKey ? (
             <div class="row">
               <h1 class="page-title">{entry.key}</h1>
+              <span class="badge">
+                {isYue ? m.langBadgeYue : m.langBadgeEn}
+              </span>
               {primaryAudio && (
                 <button
                   type="button"
                   class="btn btn-sm"
                   onClick={() => playAudioUrl(primaryAudio)}
                 >
-                  发音
+                  {m.pronounce}
                 </button>
               )}
               <button
@@ -398,7 +475,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 class="btn btn-sm"
                 onClick={() => setEditingKey(true)}
               >
-                修改条目键
+                {m.editEntryKey}
               </button>
             </div>
           ) : (
@@ -414,7 +491,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 class="btn btn-sm btn-primary"
                 onClick={() => void handleSaveKeyClick()}
               >
-                保存
+                {m.save}
               </button>
               <button
                 type="button"
@@ -425,26 +502,24 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                   setKeyConflictTargets([])
                 }}
               >
-                取消
+                {m.cancel}
               </button>
             </div>
           )}
 
           <div class="row">
             {entry.status === 'pending' && (
-              <span class="badge badge-warning">待补查</span>
+              <span class="badge badge-warning">{m.statusPending}</span>
             )}
             {entry.status === 'notfound' && (
-              <span class="badge badge-danger">查无</span>
+              <span class="badge badge-danger">{m.statusNotfound}</span>
             )}
           </div>
         </div>
 
         {keyConflictTargets.length > 0 && (
           <div class="alert alert-warning stack-sm">
-            <div>
-              当前单词本中已存在相同条目键「{keyInput.trim().toLowerCase()}」，请选择处理方式：
-            </div>
+            <div>{m.keyConflictPrompt(normalizeKey(keyInput))}</div>
             <div class="row">
               {keyConflictTargets.map((t) => (
                 <button
@@ -453,7 +528,9 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                   class="btn btn-sm btn-primary"
                   onClick={() => void handleMergeIntoTarget(t.id)}
                 >
-                  合并到已有条目（{t.occurrences.filter((o) => !o.deleted).length} 处出处）
+                  {m.mergeIntoExisting(
+                    t.occurrences.filter((o) => !o.deleted).length
+                  )}
                 </button>
               ))}
               <button
@@ -461,14 +538,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 class="btn btn-sm"
                 onClick={() => void handleKeepIndependentKey()}
               >
-                保持独立
+                {m.keepIndependent}
               </button>
             </div>
           </div>
         )}
 
         <div class="row">
-          <span class="small muted">所属单词本：</span>
+          <span class="small muted">{m.belongingWordbook}</span>
           <select
             class="select"
             style="width: auto"
@@ -477,7 +554,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
               setMoveTargetWbId((e.target as HTMLSelectElement).value)
             }
           >
-            {wordbooks.map((wb) => (
+            {sameLangWordbooks.map((wb) => (
               <option key={wb.id} value={wb.id}>
                 {wb.name}
               </option>
@@ -489,14 +566,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
               class="btn btn-sm btn-primary"
               onClick={() => void handleMoveWordbook()}
             >
-              移动到此单词本
+              {m.moveToThisWordbook}
             </button>
           )}
         </div>
 
         {moveConflictTargets.length > 0 && (
           <div class="alert alert-warning stack-sm">
-            <div>目标单词本中已有相同条目键「{entry.key}」，请选择：</div>
+            <div>{m.moveConflictPrompt(entry.key)}</div>
             <div class="row">
               {moveConflictTargets.map((t) => (
                 <button
@@ -505,7 +582,9 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                   class="btn btn-sm btn-primary"
                   onClick={() => void handleConfirmMove(t.id)}
                 >
-                  合并到目标条目（{t.occurrences.filter((o) => !o.deleted).length} 处出处）
+                  {m.mergeIntoTargetEntry(
+                    t.occurrences.filter((o) => !o.deleted).length
+                  )}
                 </button>
               ))}
               <button
@@ -513,14 +592,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 class="btn btn-sm"
                 onClick={() => void handleConfirmMove()}
               >
-                保持独立移动
+                {m.moveKeepIndependent}
               </button>
               <button
                 type="button"
                 class="btn btn-sm"
                 onClick={() => setMoveConflictTargets([])}
               >
-                取消
+                {m.cancel}
               </button>
             </div>
           </div>
@@ -531,13 +610,11 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
       <div class="card stack-sm">
         <div class="row-between">
           <div class="row">
-            <h2 class="section-title" style="margin: 0">词典信息</h2>
+            <h2 class="section-title" style="margin: 0">
+              {m.dictInfoTitle}
+            </h2>
             {entry.dict && (
-              <span class="badge badge-primary">
-                {entry.dict.source === 'manual'
-                  ? '手动释义'
-                  : MW_SOURCE_LABELS[entry.dict.source]}
-              </span>
+              <span class="badge badge-primary">{dictSourceLabel}</span>
             )}
           </div>
           <button
@@ -545,7 +622,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
             class="btn btn-sm"
             onClick={() => setShowManualDict((v) => !v)}
           >
-            手动录入 / 编辑释义
+            {m.manualEditDict}
           </button>
         </div>
 
@@ -554,7 +631,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
             class="input"
             style="flex: 1"
             value={queryInput}
-            placeholder="查词字符串"
+            placeholder={m.queryPlaceholder}
             onInput={(e) => setQueryInput((e.target as HTMLInputElement).value)}
           />
           <button
@@ -563,7 +640,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
             disabled={requerying}
             onClick={() => void handleRequery()}
           >
-            {requerying ? '查询中…' : '重新查词'}
+            {requerying ? m.searching : m.requeryFull}
           </button>
           {hasBothKeys && (
             <button
@@ -579,8 +656,8 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
               }
             >
               {entry.dict?.source === 'mw-collegiate'
-                ? "改查 Learner's"
-                : '改查 Collegiate'}
+                ? m.switchToLearners
+                : m.switchToCollegiate}
             </button>
           )}
         </div>
@@ -589,6 +666,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
           <ManualDictEditor
             initialHeadword={entry.key}
             initialDict={entry.dict}
+            lang={entryLang}
             onSave={(d) => void handleSaveManualDict(d)}
             onCancel={() => setShowManualDict(false)}
           />
@@ -596,15 +674,13 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
 
         {!entry.dict ? (
           <div class="small muted">
-            {entry.status === 'pending'
-              ? '当前为待补查状态。'
-              : '韦氏词典查无此词，可改查询词重查或手动录入释义。'}
+            {entry.status === 'pending' ? m.pendingStatusDesc : m.notfoundStatusDesc}
           </div>
         ) : (
           <div class="stack-sm">
             {selectedSensesAll.length > 0 && !expandAllDefs ? (
               <>
-                <div class="small muted">已勾选义项：</div>
+                <div class="small muted">{m.selectedSensesTitle}</div>
                 <ul style="margin: 0; padding-left: 20px">
                   {selectedSensesAll.map((s, idx) => (
                     <li key={idx}>{s.text}</li>
@@ -616,42 +692,64 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                     class="btn btn-sm"
                     onClick={() => setExpandAllDefs(true)}
                   >
-                    展开全部释义
+                    {m.expandAllDefs}
                   </button>
                 </div>
               </>
             ) : (
               <>
-                {entry.dict.items.map((item) => (
-                  <div
-                    key={item.entryId}
-                    style="padding: 8px 0; border-bottom: 1px solid var(--border)"
-                  >
-                    <div class="row-between">
-                      <div class="row">
-                        <strong>{item.hw}</strong>
-                        {item.fl && <span class="badge">{item.fl}</span>}
-                        {item.ipa && <span class="small muted">/{item.ipa}/</span>}
+                {entry.dict.items.map((item) => {
+                  const posLabel = formatDictItemPos(item, uiLang)
+                  return (
+                    <div
+                      key={item.entryId}
+                      style="padding: 8px 0; border-bottom: 1px solid var(--border)"
+                    >
+                      <div class="row-between">
+                        <div class="row">
+                          <strong>{item.hw}</strong>
+                          {posLabel && <span class="badge">{posLabel}</span>}
+                          {item.unreviewed && (
+                            <span class="badge badge-warning">{m.badgeUnreviewed}</span>
+                          )}
+                          {item.ipa && (
+                            <span class="small muted">
+                              {isYue ? item.ipa : `/${item.ipa}/`}
+                            </span>
+                          )}
+                        </div>
+                        {!isYue && item.audioUrl && (
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            onClick={() => playAudioUrl(item.audioUrl)}
+                          >
+                            {m.pronounce}
+                          </button>
+                        )}
                       </div>
-                      {item.audioUrl && (
-                        <button
-                          type="button"
-                          class="btn btn-sm"
-                          onClick={() => playAudioUrl(item.audioUrl)}
-                        >
-                          发音
-                        </button>
-                      )}
+                      <ol style="margin: 6px 0 0; padding-left: 20px">
+                        {item.defs.map((d, i) => {
+                          const eg = item.examples?.[i]
+                          return (
+                            <li key={i} class="small">
+                              <div>{d}</div>
+                              {eg && (
+                                <div
+                                  class="muted"
+                                  style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
+                                >
+                                  <div>{eg.yue}</div>
+                                  <div>{eg.eng}</div>
+                                </div>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ol>
                     </div>
-                    <ol style="margin: 6px 0 0; padding-left: 20px">
-                      {item.defs.map((d, i) => (
-                        <li key={i} class="small">
-                          {d}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                ))}
+                  )
+                })}
                 {selectedSensesAll.length > 0 && (
                   <div>
                     <button
@@ -659,7 +757,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                       class="btn btn-sm"
                       onClick={() => setExpandAllDefs(false)}
                     >
-                      仅看已勾选释义
+                      {m.onlySelectedDefs}
                     </button>
                   </div>
                 )}
@@ -672,16 +770,18 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
       {/* Review Info */}
       <div class="card row-between">
         <div class="stack-sm" style="gap: 4px">
-          <h2 class="section-title" style="margin: 0">复习状态</h2>
+          <h2 class="section-title" style="margin: 0">
+            {m.reviewStateTitle}
+          </h2>
           <div class="row small">
             <span class="badge badge-primary">
-              阶段：{entry.card.stage === 'spelling' ? '拼写卡' : '认读卡'}
+              {m.stagePrefix(stageLabel)}
             </span>
-            <span class="badge">连续认识：{entry.card.streak} 次</span>
+            <span class="badge">{m.streakCount(entry.card.streak)}</span>
             <span class="muted">
               {entry.card.fsrs.reps === 0
-                ? '尚未学习（新词）'
-                : `下次复习：${formatDateTime(entry.card.fsrs.due)}`}
+                ? m.notStudiedYet
+                : m.nextReviewTime(formatDateTime(entry.card.fsrs.due))}
             </span>
           </div>
         </div>
@@ -690,16 +790,18 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
           class="btn btn-sm"
           onClick={() => setConfirmReset(true)}
         >
-          重置为新词
+          {m.resetToNewBtn}
         </button>
       </div>
 
       {/* Occurrences */}
       <div class="stack-sm">
-        <h2 class="section-title">出处列表（{activeOccurrences.length}）</h2>
+        <h2 class="section-title">
+          {m.occurrencesTitle(activeOccurrences.length)}
+        </h2>
         {activeOccurrences.length === 0 ? (
           <div class="card small muted">
-            暂无出处（复习认读卡时「提示」按钮不可用，拼写卡答案退回条目键）。
+            {isYue ? m.noOccurrencesDescYue : m.noOccurrencesDesc}
           </div>
         ) : (
           activeOccurrences.map((occ) => {
@@ -712,7 +814,9 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                       <span class="badge badge-primary">{occ.source.label}</span>
                     )}
                     {occ.source.kind === 'external' && (
-                      <span class="badge">外部来源：{occ.source.app}</span>
+                      <span class="badge">
+                        {m.externalSourcePrefix(occ.source.app)}
+                      </span>
                     )}
                     <span class="small muted">{formatDateTime(occ.createdAt)}</span>
                   </div>
@@ -723,7 +827,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                         class="btn btn-sm"
                         onClick={() => startEditOcc(occ)}
                       >
-                        编辑
+                        {m.edit}
                       </button>
                     )}
                     <button
@@ -731,7 +835,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                       class="btn btn-sm btn-danger-outline"
                       onClick={() => void handleRequestDeleteOcc(occ.id)}
                     >
-                      删除出处
+                      {m.deleteOccBtn}
                     </button>
                   </div>
                 </div>
@@ -743,24 +847,37 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 {!isEditing ? (
                   <>
                     {occ.translation && (
-                      <div class="small muted">译文：{occ.translation}</div>
+                      <div class="small muted">
+                        {m.translationPrefix}
+                        {occ.translation}
+                      </div>
                     )}
-                    <div class="small">
-                      <span class="muted">拼写答案：</span>
-                      <code>{occ.spellingParts.join(' | ')}</code>
-                    </div>
+                    {!isYue && (
+                      <div class="small">
+                        <span class="muted">{m.spellingAnswerPrefix}</span>
+                        <code>{occ.spellingParts.join(' | ')}</code>
+                      </div>
+                    )}
                     {occ.senses && occ.senses.length > 0 && (
                       <div class="small">
-                        <span class="muted">已勾选义项：</span>
+                        <span class="muted">{m.selectedSensesInline}</span>
                         {occ.senses.map((s) => s.text).join('；')}
                       </div>
                     )}
-                    {occ.note && <div class="small">笔记：{occ.note}</div>}
+                    {occ.note && (
+                      <div class="small">
+                        {m.notePrefix}
+                        {occ.note}
+                      </div>
+                    )}
                   </>
                 ) : (
-                  <div class="stack-sm" style="padding-top: 8px; border-top: 1px solid var(--border)">
+                  <div
+                    class="stack-sm"
+                    style="padding-top: 8px; border-top: 1px solid var(--border)"
+                  >
                     <div class="field">
-                      <label class="field-label">来源标签</label>
+                      <label class="field-label">{m.editSourceLabel}</label>
                       <input
                         class="input"
                         value={occLabel}
@@ -770,7 +887,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                       />
                     </div>
                     <div class="field">
-                      <label class="field-label">参考译文</label>
+                      <label class="field-label">{m.editTranslation}</label>
                       <textarea
                         class="textarea"
                         style="min-height: 60px"
@@ -780,50 +897,52 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                         }
                       />
                     </div>
-                    <div class="field">
-                      <div class="row-between">
-                        <label class="field-label">拼写答案分段</label>
-                        <button
-                          type="button"
-                          class="btn btn-sm"
-                          onClick={() => setOccParts((p) => [...p, ''])}
-                        >
-                          + 加一段
-                        </button>
-                      </div>
-                      {occParts.map((part, idx) => (
-                        <div key={idx} class="row">
-                          <input
-                            class="input"
-                            style="flex: 1"
-                            value={part}
-                            onInput={(e) => {
-                              const v = (e.target as HTMLInputElement).value
-                              setOccParts((prev) =>
-                                prev.map((x, i) => (i === idx ? v : x))
-                              )
-                            }}
-                          />
-                          {occParts.length > 1 && (
-                            <button
-                              type="button"
-                              class="btn btn-sm"
-                              onClick={() =>
-                                setOccParts((prev) =>
-                                  prev.filter((_, i) => i !== idx)
-                                )
-                              }
-                            >
-                              删
-                            </button>
-                          )}
+                    {!isYue && (
+                      <div class="field">
+                        <div class="row-between">
+                          <label class="field-label">{m.editSpellingParts}</label>
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            onClick={() => setOccParts((p) => [...p, ''])}
+                          >
+                            {m.addPart}
+                          </button>
                         </div>
-                      ))}
-                    </div>
+                        {occParts.map((part, idx) => (
+                          <div key={idx} class="row">
+                            <input
+                              class="input"
+                              style="flex: 1"
+                              value={part}
+                              onInput={(e) => {
+                                const v = (e.target as HTMLInputElement).value
+                                setOccParts((prev) =>
+                                  prev.map((x, i) => (i === idx ? v : x))
+                                )
+                              }}
+                            />
+                            {occParts.length > 1 && (
+                              <button
+                                type="button"
+                                class="btn btn-sm"
+                                onClick={() =>
+                                  setOccParts((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                              >
+                                {m.deleteShort}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {entry.dict && (
                       <div class="field">
-                        <label class="field-label">勾选义项</label>
+                        <label class="field-label">{m.editSensesLabel}</label>
                         <div class="stack-sm" style="gap: 4px">
                           {entry.dict.items.map((item) =>
                             item.defs.map((def, defIdx) => {
@@ -831,6 +950,8 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                                 (s) =>
                                   s.entryId === item.entryId && s.defIndex === defIdx
                               )
+                              const posLabel =
+                                formatDictItemPos(item, uiLang) || item.hw
                               return (
                                 <label
                                   key={`${item.entryId}-${defIdx}`}
@@ -861,7 +982,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                                     }}
                                   />
                                   <span>
-                                    [{item.fl || item.hw}] {def}
+                                    [{posLabel}] {def}
                                   </span>
                                 </label>
                               )
@@ -872,7 +993,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                     )}
 
                     <div class="field">
-                      <label class="field-label">笔记</label>
+                      <label class="field-label">{m.editNoteLabel}</label>
                       <textarea
                         class="textarea"
                         style="min-height: 60px"
@@ -889,14 +1010,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                         class="btn btn-sm"
                         onClick={() => setEditingOccId(null)}
                       >
-                        取消
+                        {m.cancel}
                       </button>
                       <button
                         type="button"
                         class="btn btn-sm btn-primary"
                         onClick={() => void saveEditOcc()}
                       >
-                        保存出处
+                        {m.saveOccBtn}
                       </button>
                     </div>
                   </div>
@@ -909,18 +1030,18 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
 
       <ConfirmDialog
         open={confirmReset}
-        title="重置为新词"
-        message="确定要重置该词条的复习记录，将其恢复为「认读阶段、新词」状态吗？"
-        confirmLabel="确认重置"
+        title={m.resetToNewTitle}
+        message={m.resetToNewConfirm}
+        confirmLabel={m.confirmReset}
         onConfirm={() => void handleResetToNew()}
         onCancel={() => setConfirmReset(false)}
       />
 
       <ConfirmDialog
         open={confirmDeleteEntry}
-        title="删除词条"
-        message={`确定要删除词条「${entry.key}」吗？`}
-        confirmLabel="确认删除"
+        title={m.deleteEntryTitle}
+        message={m.deleteEntryConfirm(entry.key)}
+        confirmLabel={m.confirmDelete}
         danger
         onConfirm={() => void handleDeleteEntry()}
         onCancel={() => setConfirmDeleteEntry(false)}
@@ -938,12 +1059,10 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
             onClick={(e) => e.stopPropagation()}
           >
             <div class="modal-header">
-              <strong>删除最后一条出处</strong>
+              <strong>{m.deleteLastOccTitle}</strong>
             </div>
             <div class="modal-body">
-              <p style="margin: 0">
-                这是该词条的最后一条出处，是否同时删除该词条？（选「仅删除出处」将保留无出处的词条，复习时「提示」不可用。）
-              </p>
+              <p style="margin: 0">{m.deleteLastOccDesc}</p>
             </div>
             <div class="modal-footer" style="justify-content: flex-end">
               <button
@@ -951,14 +1070,14 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                 class="btn"
                 onClick={() => setDeletingLastOccId(null)}
               >
-                取消
+                {m.cancel}
               </button>
               <button
                 type="button"
                 class="btn"
                 onClick={() => void performDeleteOcc(deletingLastOccId)}
               >
-                仅删除出处
+                {m.onlyDeleteOcc}
               </button>
               <button
                 type="button"
@@ -968,7 +1087,7 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                   void handleDeleteEntry()
                 }}
               >
-                同时删除词条
+                {m.alsoDeleteEntry}
               </button>
             </div>
           </div>

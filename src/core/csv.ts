@@ -1,6 +1,7 @@
-import type { Entry, Occurrence } from './types'
+import { getEntryLang, type Entry, type Occurrence, type UiLang } from './types'
+import { formatDictItemPos } from './wordshkTags'
 
-export const CSV_HEADERS = [
+export const CSV_HEADERS_ZH = [
   '单词本',
   '词条',
   '词性',
@@ -13,6 +14,22 @@ export const CSV_HEADERS = [
   '收录时间',
   '阶段'
 ] as const
+
+export const CSV_HEADERS_EN = [
+  'Wordbook',
+  'Entry',
+  'POS',
+  'Pronunciation',
+  'Definition',
+  'Context',
+  'Translation',
+  'Source Label',
+  'Note',
+  'Created At',
+  'Stage'
+] as const
+
+export const CSV_HEADERS = CSV_HEADERS_ZH
 
 export function escapeCsvCell(value: string): string {
   if (
@@ -50,23 +67,39 @@ function getSourceLabel(occ?: Occurrence): string {
   return occ.source.label ?? ''
 }
 
+function formatStageText(entry: Entry, uiLang: UiLang): string {
+  const isYue = getEntryLang(entry) === 'yue'
+  if (isYue) {
+    if (uiLang === 'en') {
+      return entry.card.stage === 'spelling' ? 'Jyutping' : 'Hanzi + Jyutping'
+    }
+    return entry.card.stage === 'spelling' ? '粤拼认读' : '汉字+粤拼认读'
+  }
+  if (uiLang === 'en') {
+    return entry.card.stage === 'spelling' ? 'Spelling' : 'Recognition'
+  }
+  return entry.card.stage === 'spelling' ? '拼写' : '认读'
+}
+
 /**
  * 导出 CSV：UTF-8 带 BOM、CRLF 换行、标准 CSV 引号转义。
  * 每条出处一行；无出处的条目一行（出处列为空）。
  */
 export function exportEntriesToCsv(
   entries: Entry[],
-  wordbookNameMap: Map<string, string>
+  wordbookNameMap: Map<string, string>,
+  uiLang: UiLang = 'zh'
 ): string {
-  const rows: string[][] = [[...CSV_HEADERS]]
+  const headers = uiLang === 'en' ? CSV_HEADERS_EN : CSV_HEADERS_ZH
+  const rows: string[][] = [[...headers]]
 
   for (const entry of entries) {
     if (entry.deleted) continue
     const wbName = wordbookNameMap.get(entry.wordbookId) ?? ''
     const firstItem = entry.dict?.items[0]
-    const fl = firstItem?.fl ?? ''
+    const fl = firstItem ? formatDictItemPos(firstItem, uiLang) : ''
     const ipa = firstItem?.ipa ?? ''
-    const stageText = entry.card.stage === 'spelling' ? '拼写' : '认读'
+    const stageText = formatStageText(entry, uiLang)
     const activeOccurrences = entry.occurrences.filter((o) => !o.deleted)
 
     if (activeOccurrences.length === 0) {

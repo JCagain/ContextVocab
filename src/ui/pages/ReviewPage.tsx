@@ -4,6 +4,7 @@ import {
   buildReviewQueue,
   checkSpelling,
   computeSpellingDiff,
+  getEntryJyutping,
   getSpellingAnswerParts,
   maskContextForSpelling,
   maskDefinitionForSpelling,
@@ -11,7 +12,15 @@ import {
   type ReviewQueueMode,
   type SpellingCheckResult
 } from '../../core/review'
-import type { Entry, Occurrence, ReviewGrade } from '../../core/types'
+import {
+  getEntryLang,
+  getWordbookLang,
+  type Entry,
+  type Occurrence,
+  type ReviewGrade
+} from '../../core/types'
+import { formatDictItemPos } from '../../core/wordshkTags'
+import { useI18n } from '../../i18n'
 import { saveEntry, saveSyncedSettings } from '../../storage/repo'
 import { HighlightedContext } from '../components/HighlightedContext'
 import {
@@ -27,6 +36,7 @@ interface ReviewPageProps {
 }
 
 export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
+  const { lang: uiLang, m } = useI18n()
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
   const settings = settingsSignal.value
@@ -44,14 +54,13 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
   const [expandAllDefs, setExpandAllDefs] = useState(false)
   const [expandAllOccs, setExpandAllOccs] = useState(false)
 
-  // Spelling state
+  // Spelling state (English Stage 2)
   const [spellingInputs, setSpellingInputs] = useState<string[]>([])
   const [spellingResult, setSpellingResult] = useState<SpellingCheckResult | null>(null)
 
   const lastOccMapRef = useRef<Map<string, string>>(new Map())
   const reviewedThisSession = useRef(new Map<string, Entry>())
 
-  // Initialize scope from query param or saved reviewScopeIds
   useEffect(() => {
     if (initialWordbookId) {
       setSelectedScopeIds([initialWordbookId])
@@ -125,7 +134,6 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
     const next = currentlySelected.includes(wbId)
       ? currentlySelected.filter((id) => id !== wbId)
       : [...currentlySelected, wbId]
-    // Normalize: if all wordbooks selected, store [] (= all)
     const normalized = next.length === allIds.length ? [] : next
     void persistScope(normalized)
   }
@@ -193,23 +201,24 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
     return (
       <div class="stack">
         <div class="page-header">
-          <h1 class="page-title">背单词</h1>
+          <h1 class="page-title">{m.reviewTitle}</h1>
         </div>
 
         <div class="card stack-sm">
           <div class="row-between">
-            <strong>选择复习范围</strong>
+            <strong>{m.selectReviewScope}</strong>
             <button
               type="button"
               class="btn btn-sm"
               onClick={() => void persistScope([])}
             >
-              全选全部单词本
+              {m.selectAllWordbooks}
             </button>
           </div>
           <div class="stack-sm" style="gap: 6px">
             {wordbooks.map((wb) => {
               const checked = isAllSelected || selectedScopeIds.includes(wb.id)
+              const wbLang = getWordbookLang(wb)
               return (
                 <label
                   key={wb.id}
@@ -221,6 +230,9 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     onChange={() => toggleWordbookScope(wb.id)}
                   />
                   <span>{wb.name}</span>
+                  <span class="badge">
+                    {wbLang === 'yue' ? m.langBadgeYue : m.langBadgeEn}
+                  </span>
                 </label>
               )
             })}
@@ -235,7 +247,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
             disabled={duePreview.length === 0}
             onClick={() => startSession('due')}
           >
-            到期复习（{duePreview.length}）
+            {m.dueReviewBtn(duePreview.length)}
           </button>
           <button
             type="button"
@@ -244,12 +256,12 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
             disabled={newPreview.length === 0}
             onClick={() => startSession('new')}
           >
-            学习新词（{newPreview.length}）
+            {m.learnNewBtn(newPreview.length)}
           </button>
         </div>
 
         {duePreview.length === 0 && newPreview.length === 0 && (
-          <div class="alert">当前选定范围内暂无到期复习或新词。</div>
+          <div class="alert">{m.noDueOrNew}</div>
         )}
       </div>
     )
@@ -259,9 +271,9 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
   if (sessionDone || queue.length === 0) {
     return (
       <div class="card stack" style="text-align: center; padding: 36px 20px">
-        <h2 style="margin: 0">本轮复习已完成</h2>
+        <h2 style="margin: 0">{m.sessionDoneTitle}</h2>
         <p class="muted" style="margin: 0">
-          所有复习进度已即时保存。
+          {m.sessionDoneDesc}
         </p>
         <div class="row" style="justify-content: center">
           <button
@@ -272,7 +284,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
               setSessionDone(false)
             }}
           >
-            返回范围选择
+            {m.backToScope}
           </button>
         </div>
       </div>
@@ -280,29 +292,46 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
   }
 
   const entry = queue[0]
+  const isYue = getEntryLang(entry) === 'yue'
+  const jyutping = isYue ? getEntryJyutping(entry) : ''
   const activeOccurrences = entry.occurrences.filter((o) => !o.deleted)
-  const audioUrl = entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
-  const ipa = entry.dict?.items.find((i) => i.ipa)?.ipa
+  const audioUrl = isYue
+    ? undefined
+    : entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
+  const ipa = isYue ? undefined : entry.dict?.items.find((i) => i.ipa)?.ipa
   const isMultiScope = selectedScopeIds.length === 0 || selectedScopeIds.length > 1
   const answerParts = getSpellingAnswerParts(entry, currentOcc)
+
+  const stageBadgeText = isYue
+    ? entry.card.stage === 'spelling'
+      ? m.stageYue2Card
+      : m.stageYue1Card
+    : entry.card.stage === 'spelling'
+      ? m.stageEn2Card
+      : m.stageEn1Card
 
   const renderBackContent = () => {
     const hasSelectedSenses = Boolean(currentOcc?.senses && currentOcc.senses.length > 0)
     return (
-      <div class="stack" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border)">
-        {/* Headword + IPA + Audio */}
+      <div
+        class="stack"
+        style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border)"
+      >
+        {/* Headword + Pronunciation + Audio */}
         <div class="row-between">
           <div class="row">
             <strong style="font-size: 1.35rem">{entry.key}</strong>
-            {ipa && <span class="muted">/{ipa}/</span>}
+            {isYue
+              ? jyutping && <span class="muted">{jyutping}</span>
+              : ipa && <span class="muted">/{ipa}/</span>}
           </div>
-          {audioUrl && (
+          {!isYue && audioUrl && (
             <button
               type="button"
               class="btn btn-sm"
               onClick={() => playAudioUrl(audioUrl)}
             >
-              发音
+              {m.pronounce}
             </button>
           )}
         </div>
@@ -311,14 +340,31 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
         <div class="stack-sm">
           {!entry.dict ? (
             <div class="muted">
-              {entry.status === 'pending' ? '待补查' : '查无此词'}
+              {entry.status === 'pending' ? m.statusPending : m.statusNotfound}
             </div>
           ) : hasSelectedSenses && !expandAllDefs ? (
             <>
               <ul style="margin: 0; padding-left: 20px">
-                {currentOcc!.senses!.map((s, idx) => (
-                  <li key={idx}>{s.text}</li>
-                ))}
+                {currentOcc!.senses!.map((s, idx) => {
+                  const matchedItem = entry.dict?.items.find(
+                    (it) => it.entryId === s.entryId
+                  )
+                  const eg = matchedItem?.examples?.[s.defIndex]
+                  return (
+                    <li key={idx}>
+                      <div>{s.text}</div>
+                      {eg && (
+                        <div
+                          class="small muted"
+                          style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
+                        >
+                          <div>{eg.yue}</div>
+                          <div>{eg.eng}</div>
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
               <div>
                 <button
@@ -326,27 +372,45 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                   class="btn btn-sm"
                   onClick={() => setExpandAllDefs(true)}
                 >
-                  展开全部释义
+                  {m.expandAllDefs}
                 </button>
               </div>
             </>
           ) : (
             <div class="stack-sm">
-              {entry.dict.items.map((item) => (
-                <div key={item.entryId}>
-                  <div class="row" style="gap: 6px">
-                    <strong>{item.hw}</strong>
-                    {item.fl && <span class="badge">{item.fl}</span>}
+              {entry.dict.items.map((item) => {
+                const posLabel = formatDictItemPos(item, uiLang)
+                return (
+                  <div key={item.entryId}>
+                    <div class="row" style="gap: 6px">
+                      <strong>{item.hw}</strong>
+                      {posLabel && <span class="badge">{posLabel}</span>}
+                      {item.unreviewed && (
+                        <span class="badge badge-warning">{m.badgeUnreviewed}</span>
+                      )}
+                    </div>
+                    <ol style="margin: 4px 0 0; padding-left: 20px">
+                      {item.defs.map((d, i) => {
+                        const eg = item.examples?.[i]
+                        return (
+                          <li key={i} class="small">
+                            <div>{d}</div>
+                            {eg && (
+                              <div
+                                class="muted"
+                                style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
+                              >
+                                <div>{eg.yue}</div>
+                                <div>{eg.eng}</div>
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ol>
                   </div>
-                  <ol style="margin: 4px 0 0; padding-left: 20px">
-                    {item.defs.map((d, i) => (
-                      <li key={i} class="small">
-                        {d}
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ))}
+                )
+              })}
               {hasSelectedSenses && (
                 <div>
                   <button
@@ -354,7 +418,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     class="btn btn-sm"
                     onClick={() => setExpandAllDefs(false)}
                   >
-                    收起全部释义
+                    {m.onlySelectedDefs}
                   </button>
                 </div>
               )}
@@ -380,7 +444,10 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
               <div class="small muted">{currentOcc.translation}</div>
             )}
             {currentOcc.note && (
-              <div class="small">笔记：{currentOcc.note}</div>
+              <div class="small">
+                {m.notePrefix}
+                {currentOcc.note}
+              </div>
             )}
           </div>
         )}
@@ -395,8 +462,8 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
               onClick={() => setExpandAllOccs((v) => !v)}
             >
               {expandAllOccs
-                ? '收起全部出处'
-                : `全部出处（${activeOccurrences.length}）`}
+                ? m.collapseAllOccs
+                : m.expandAllOccs(activeOccurrences.length)}
             </button>
             {expandAllOccs && (
               <div class="stack-sm">
@@ -413,7 +480,12 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     {occ.translation && (
                       <div class="small muted">{occ.translation}</div>
                     )}
-                    {occ.note && <div class="small">笔记：{occ.note}</div>}
+                    {occ.note && (
+                      <div class="small">
+                        {m.notePrefix}
+                        {occ.note}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -424,15 +496,95 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
     )
   }
 
+  const renderRecognitionButtons = () => {
+    if (flipped) {
+      return (
+        <>
+          {renderBackContent()}
+          <div class="row" style="justify-content: center; margin-top: 12px">
+            <button
+              type="button"
+              class="btn btn-lg btn-primary"
+              onClick={() =>
+                void commitGradeAndAdvance(provisionalGrade ?? 'good')
+              }
+            >
+              {m.nextBtn}
+            </button>
+            {(provisionalGrade === 'good' || provisionalGrade === 'hard') && (
+              <button
+                type="button"
+                class="btn btn-lg btn-danger-outline"
+                onClick={() => void commitGradeAndAdvance('again')}
+              >
+                {m.markForgotBtn}
+              </button>
+            )}
+          </div>
+        </>
+      )
+    }
+
+    if (!hintShown) {
+      return (
+        <div class="row" style="justify-content: center; margin-top: 8px">
+          <button
+            type="button"
+            class="btn btn-lg btn-primary"
+            onClick={() => {
+              setProvisionalGrade('good')
+              setFlipped(true)
+            }}
+          >
+            {m.knowBtn}
+          </button>
+          <button
+            type="button"
+            class="btn btn-lg"
+            disabled={!currentOcc}
+            onClick={() => setHintShown(true)}
+          >
+            {m.hintBtn}
+          </button>
+        </div>
+      )
+    }
+
+    return (
+      <div class="row" style="justify-content: center; margin-top: 8px">
+        <button
+          type="button"
+          class="btn btn-lg btn-primary"
+          onClick={() => {
+            setProvisionalGrade('hard')
+            setFlipped(true)
+          }}
+        >
+          {m.rememberedBtn}
+        </button>
+        <button
+          type="button"
+          class="btn btn-lg btn-danger-outline"
+          onClick={() => {
+            setProvisionalGrade('again')
+            setFlipped(true)
+          }}
+        >
+          {m.forgotBtn}
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div class="stack">
       {/* Top status bar */}
       <div class="row-between">
         <div class="row">
-          <span class="badge badge-primary">剩余 {queue.length}</span>
-          <span class="badge">
-            {entry.card.stage === 'spelling' ? '拼写卡' : '认读卡'}
+          <span class="badge badge-primary">
+            {m.remainingCount(queue.length)}
           </span>
+          <span class="badge">{stageBadgeText}</span>
           {isMultiScope && wbNameMap.get(entry.wordbookId) && (
             <span class="badge">{wbNameMap.get(entry.wordbookId)}</span>
           )}
@@ -442,12 +594,66 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
           class="btn btn-sm"
           onClick={() => setSessionActive(false)}
         >
-          退出复习
+          {m.exitReview}
         </button>
       </div>
 
-      {/* Recognition Card */}
-      {entry.card.stage === 'recognition' && (
+      {/* Cantonese Cards (Stage 1: Hanzi+Jyutping, Stage 2: Jyutping-only recognition, NO TTS) */}
+      {isYue && (
+        <div class="review-card stack">
+          {entry.card.stage === 'recognition' ? (
+            <>
+              <div class="review-headword">{entry.key}</div>
+              {jyutping && (
+                <div class="muted" style="text-align: center; font-size: 1.05rem">
+                  {jyutping}
+                </div>
+              )}
+              {hintShown && currentOcc && !flipped && (
+                <div class="card stack-sm" style="background: var(--surface-subtle)">
+                  {currentOcc.source.label && (
+                    <span
+                      class="badge badge-primary"
+                      style="align-self: flex-start"
+                    >
+                      {currentOcc.source.label}
+                    </span>
+                  )}
+                  <div style="line-height: 1.7">
+                    <HighlightedContext
+                      context={currentOcc.context}
+                      ranges={currentOcc.ranges}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div class="review-headword">{jyutping || entry.key}</div>
+              {hintShown && currentOcc && !flipped && (
+                <div class="card stack-sm" style="background: var(--surface-subtle)">
+                  {currentOcc.source.label && (
+                    <span
+                      class="badge badge-primary"
+                      style="align-self: flex-start"
+                    >
+                      {currentOcc.source.label}
+                    </span>
+                  )}
+                  <div style="white-space: pre-wrap; line-height: 1.7">
+                    {maskContextForSpelling(currentOcc.context, currentOcc.ranges)}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          {renderRecognitionButtons()}
+        </div>
+      )}
+
+      {/* English Stage 1: Recognition Card */}
+      {!isYue && entry.card.stage === 'recognition' && (
         <div class="review-card stack">
           <div class="review-headword">{entry.key}</div>
 
@@ -458,7 +664,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                 class="btn btn-sm"
                 onClick={() => playAudioUrl(audioUrl)}
               >
-                发音
+                {m.pronounce}
               </button>
             </div>
           )}
@@ -479,86 +685,15 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
             </div>
           )}
 
-          {!flipped ? (
-            !hintShown ? (
-              <div class="row" style="justify-content: center; margin-top: 8px">
-                <button
-                  type="button"
-                  class="btn btn-lg btn-primary"
-                  onClick={() => {
-                    setProvisionalGrade('good')
-                    setFlipped(true)
-                  }}
-                >
-                  认识
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-lg"
-                  disabled={!currentOcc}
-                  onClick={() => setHintShown(true)}
-                >
-                  提示
-                </button>
-              </div>
-            ) : (
-              <div class="row" style="justify-content: center; margin-top: 8px">
-                <button
-                  type="button"
-                  class="btn btn-lg btn-primary"
-                  onClick={() => {
-                    setProvisionalGrade('hard')
-                    setFlipped(true)
-                  }}
-                >
-                  想起来了
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-lg btn-danger-outline"
-                  onClick={() => {
-                    setProvisionalGrade('again')
-                    setFlipped(true)
-                  }}
-                >
-                  忘记
-                </button>
-              </div>
-            )
-          ) : (
-            <>
-              {renderBackContent()}
-              <div class="row" style="justify-content: center; margin-top: 12px">
-                <button
-                  type="button"
-                  class="btn btn-lg btn-primary"
-                  onClick={() =>
-                    void commitGradeAndAdvance(provisionalGrade ?? 'good')
-                  }
-                >
-                  下一个
-                </button>
-                {(provisionalGrade === 'good' || provisionalGrade === 'hard') && (
-                  <button
-                    type="button"
-                    class="btn btn-lg btn-danger-outline"
-                    onClick={() => void commitGradeAndAdvance('again')}
-                  >
-                    改为遗忘
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+          {renderRecognitionButtons()}
         </div>
       )}
 
-      {/* Spelling Card */}
-      {entry.card.stage === 'spelling' && (
+      {/* English Stage 2: Spelling Card */}
+      {!isYue && entry.card.stage === 'spelling' && (
         <div class="review-card stack">
           {!flipped ? (
             <>
-              {/* Prompt without revealing the answer */}
               {currentOcc?.translation && (
                 <div style="font-weight: 600">{currentOcc.translation}</div>
               )}
@@ -586,7 +721,9 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                         ? [entry.dict.items[0].defs[0]]
                         : []
                   if (defsToShow.length === 0) {
-                    return entry.status === 'pending' ? '待补查' : '查无此词'
+                    return entry.status === 'pending'
+                      ? m.statusPending
+                      : m.statusNotfound
                   }
                   return defsToShow.map((d, i) => (
                     <div key={i}>
@@ -603,7 +740,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     class="btn btn-sm"
                     onClick={() => playAudioUrl(audioUrl)}
                   >
-                    发音
+                    {m.pronounce}
                   </button>
                 </div>
               )}
@@ -631,8 +768,8 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                       autoComplete="off"
                       placeholder={
                         answerParts.length > 1
-                          ? `第 ${idx + 1} 段`
-                          : '输入英文拼写'
+                          ? m.spellingPartPlaceholder(idx + 1)
+                          : m.spellingInputPlaceholder
                       }
                       value={spellingInputs[idx] ?? ''}
                       onInput={(e) => {
@@ -646,7 +783,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                 </div>
                 <div class="row" style="justify-content: center; margin-top: 8px">
                   <button type="submit" class="btn btn-lg btn-primary">
-                    提交
+                    {m.submitBtn}
                   </button>
                   <button
                     type="button"
@@ -657,7 +794,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                       setFlipped(true)
                     }}
                   >
-                    忘记
+                    {m.forgotBtn}
                   </button>
                 </div>
               </form>
@@ -666,22 +803,25 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
             <>
               {/* Spelling result feedback */}
               {spellingResult?.correct ? (
-                <div class="alert" style="background: var(--success-soft); color: var(--success); border-color: #bbf7d0">
-                  <strong>拼写正确</strong>：{answerParts.join(' / ')}
+                <div
+                  class="alert"
+                  style="background: var(--success-soft); color: var(--success); border-color: #bbf7d0"
+                >
+                  <strong>{m.spellingCorrect}</strong>：{answerParts.join(' / ')}
                 </div>
               ) : spellingResult ? (
                 <div class="alert alert-danger stack-sm">
                   <div>
-                    <strong>正确答案：</strong>
+                    <strong>{m.correctAnswerLabel}</strong>
                     {answerParts.join(' / ')}
                   </div>
                   <div>
-                    <strong>你的输入：</strong>
+                    <strong>{m.yourInputLabel}</strong>
                     {spellingResult.partResults.map((pr, pIdx) => (
                       <span key={pIdx} style="margin-right: 8px">
                         {pIdx > 0 && ' / '}
                         {pr.input.trim() === '' ? (
-                          <span class="spelling-diff-bad">（空）</span>
+                          <span class="spelling-diff-bad">{m.emptyInput}</span>
                         ) : (
                           computeSpellingDiff(pr.input, pr.expected).map(
                             (dc, cIdx) => (
@@ -700,7 +840,8 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                 </div>
               ) : (
                 <div class="alert alert-warning">
-                  <strong>已标记遗忘</strong> · 正确答案：{answerParts.join(' / ')}
+                  <strong>{m.markedForgotPrefix}</strong> · {m.correctAnswerLabel}
+                  {answerParts.join(' / ')}
                 </div>
               )}
 
@@ -714,7 +855,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     void commitGradeAndAdvance(provisionalGrade ?? 'good')
                   }
                 >
-                  下一个
+                  {m.nextBtn}
                 </button>
                 {spellingResult && !spellingResult.correct && (
                   <button
@@ -722,7 +863,7 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
                     class="btn btn-lg btn-danger-outline"
                     onClick={() => void commitGradeAndAdvance('again')}
                   >
-                    改为遗忘
+                    {m.markForgotBtn}
                   </button>
                 )}
               </div>

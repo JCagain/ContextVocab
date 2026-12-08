@@ -1,10 +1,13 @@
 export type WordbookKind = 'manual' | 'external'
+export type TargetLang = 'en' | 'yue'
+export type UiLang = 'zh' | 'en'
 
 export interface WordbookMeta {
   id: string
   name: string
   description?: string
   kind: WordbookKind
+  lang?: TargetLang
   createdAt: number
   updatedAt: number
   deleted?: boolean
@@ -13,19 +16,29 @@ export interface WordbookMeta {
 
 export type EntryStatus = 'ok' | 'pending' | 'notfound'
 
+export interface DictExample {
+  yue: string
+  eng: string
+}
+
 export interface DictItem {
   entryId: string
   hw: string
   fl: string
+  posTags?: string[]
+  labelTags?: string[]
+  unreviewed?: boolean
   ipa?: string
   audioUrl?: string
   defs: string[]
+  examples?: (DictExample | null)[]
 }
 
 export type MwDictSource = 'mw-learners' | 'mw-collegiate'
+export type DictSource = MwDictSource | 'wordshk' | 'manual'
 
 export interface DictData {
-  source: MwDictSource | 'manual'
+  source: DictSource
   fetchedAt: number
   headword: string
   items: DictItem[]
@@ -87,6 +100,7 @@ export interface CardState {
 export interface Entry {
   id: string
   wordbookId: string
+  lang?: TargetLang
   key: string
   status: EntryStatus
   query: string
@@ -104,6 +118,8 @@ export interface SyncedSettings {
   mwKeyUpdatedAt: number
   mwCollegiateKey?: string
   mwCollegiateKeyUpdatedAt?: number
+  uiLang?: UiLang
+  uiLangUpdatedAt?: number
   appearance: {
     fontSize: number
     maxWidth?: number
@@ -119,6 +135,7 @@ export interface SyncedSettings {
     updatedAt: number
   }
   lastWordbookId?: string
+  lastYueWordbookId?: string
   reviewScopeIds?: string[]
   prefsUpdatedAt: number
 }
@@ -199,12 +216,21 @@ export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000
 export const DAILY_MW_WARN_LIMIT = 900
 export const DAILY_MW_HARD_LIMIT = 1000
 
+export function getWordbookLang(wb?: Pick<WordbookMeta, 'lang'> | null): TargetLang {
+  return wb?.lang === 'yue' ? 'yue' : 'en'
+}
+
+export function getEntryLang(entry?: Pick<Entry, 'lang'> | null): TargetLang {
+  return entry?.lang === 'yue' ? 'yue' : 'en'
+}
+
 export function createDefaultSettings(now = 0): SyncedSettings {
   return {
     mwKey: '',
     mwKeyUpdatedAt: now,
     mwCollegiateKey: '',
     mwCollegiateKeyUpdatedAt: now,
+    uiLangUpdatedAt: now,
     appearance: {
       fontSize: DEFAULT_FONT_SIZE,
       maxWidth: DEFAULT_MAX_WIDTH,
@@ -220,6 +246,7 @@ export function createDefaultSettings(now = 0): SyncedSettings {
       updatedAt: now
     },
     lastWordbookId: undefined,
+    lastYueWordbookId: undefined,
     reviewScopeIds: [],
     prefsUpdatedAt: now
   }

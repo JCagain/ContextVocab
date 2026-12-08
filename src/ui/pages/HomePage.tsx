@@ -1,6 +1,11 @@
 import { useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
-import type { WordbookMeta } from '../../core/types'
+import {
+  getWordbookLang,
+  type TargetLang,
+  type WordbookMeta
+} from '../../core/types'
+import { useI18n } from '../../i18n'
 import { createWordbook, deleteWordbook, updateWordbook } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { navigate } from '../router'
@@ -13,6 +18,7 @@ import {
 } from '../state'
 
 export function HomePage() {
+  const { lang: uiLang, m } = useI18n()
   const wordbooks = wordbooksSignal.value
   const entries = entriesSignal.value
   const now = Date.now()
@@ -20,6 +26,7 @@ export function HomePage() {
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [newDesc, setNewDesc] = useState('')
+  const [newLang, setNewLang] = useState<TargetLang>('en')
   const [formError, setFormError] = useState('')
 
   const [editingWb, setEditingWb] = useState<WordbookMeta | null>(null)
@@ -32,14 +39,15 @@ export function HomePage() {
   const handleCreate = async () => {
     setFormError('')
     try {
-      await createWordbook(newName, newDesc)
+      await createWordbook(newName, newDesc, newLang)
       await refreshAppState()
       setNewName('')
       setNewDesc('')
+      setNewLang('en')
       setShowCreate(false)
-      showToast('已创建单词本。')
+      showToast(m.wbCreatedToast)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : '创建失败。')
+      setFormError(err instanceof Error ? err.message : m.wbCreateFail)
     }
   }
 
@@ -50,9 +58,9 @@ export function HomePage() {
       await updateWordbook(editingWb.id, editName, editDesc)
       await refreshAppState()
       setEditingWb(null)
-      showToast('已更新单词本信息。')
+      showToast(m.wbUpdatedToast)
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : '修改失败。')
+      setEditError(err instanceof Error ? err.message : m.wbUpdateFail)
     }
   }
 
@@ -62,34 +70,34 @@ export function HomePage() {
     await deleteWordbook(deletingWb.id)
     setDeletingWb(null)
     await refreshAppState(true)
-    showToast(`已删除单词本「${name}」。`)
+    showToast(m.wbDeletedToast(name))
   }
 
   const handleExportCsv = (wb: WordbookMeta) => {
     const wbEntries = entries.filter((e) => e.wordbookId === wb.id)
-    const csv = exportEntriesToCsv(wbEntries, new Map([[wb.id, wb.name]]))
+    const csv = exportEntriesToCsv(wbEntries, new Map([[wb.id, wb.name]]), uiLang)
     downloadTextFile(`${wb.name}.csv`, csv, 'text/csv;charset=utf-8')
-    showToast(`已导出《${wb.name}》CSV。`)
+    showToast(m.exportedWbCsvToast(wb.name))
   }
 
   return (
     <div class="stack">
       <div class="page-header">
-        <h1 class="page-title">单词本</h1>
+        <h1 class="page-title">{m.wordbooksTitle}</h1>
         <div class="row">
           <button
             type="button"
             class="btn"
             onClick={() => navigate('/wordbooks/all')}
           >
-            全部生词（{entries.length}）
+            {m.allEntriesBtn(entries.length)}
           </button>
           <button
             type="button"
             class="btn"
             onClick={() => navigate('/review')}
           >
-            开始背词（多选范围）
+            {m.startReviewMultiBtn}
           </button>
           <button
             type="button"
@@ -99,29 +107,42 @@ export function HomePage() {
               setShowCreate((v) => !v)
             }}
           >
-            + 新建单词本
+            {m.newWordbookBtn}
           </button>
         </div>
       </div>
 
       {showCreate && (
         <div class="card stack-sm">
-          <strong>新建单词本</strong>
+          <strong>{m.newWordbookTitle}</strong>
           {formError && <div class="alert alert-danger">{formError}</div>}
           <div class="field">
-            <label class="field-label">名称</label>
+            <label class="field-label">{m.wbNameLabel}</label>
             <input
               class="input"
-              placeholder="如：日常摘录、专业词汇"
+              placeholder={m.wbNamePlaceholder}
               value={newName}
               onInput={(e) => setNewName((e.target as HTMLInputElement).value)}
             />
           </div>
           <div class="field">
-            <label class="field-label">简介（可选）</label>
+            <label class="field-label">{m.wbLangLabel}</label>
+            <select
+              class="select"
+              value={newLang}
+              onChange={(e) =>
+                setNewLang((e.target as HTMLSelectElement).value as TargetLang)
+              }
+            >
+              <option value="en">{m.wbLangOptEn}</option>
+              <option value="yue">{m.wbLangOptYue}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label">{m.wbDescLabel}</label>
             <input
               class="input"
-              placeholder="简要说明这本单词本的用途"
+              placeholder={m.wbDescPlaceholder}
               value={newDesc}
               onInput={(e) => setNewDesc((e.target as HTMLInputElement).value)}
             />
@@ -132,24 +153,27 @@ export function HomePage() {
               class="btn"
               onClick={() => setShowCreate(false)}
             >
-              取消
+              {m.cancel}
             </button>
             <button
               type="button"
               class="btn btn-primary"
               onClick={() => void handleCreate()}
             >
-              创建
+              {m.create}
             </button>
           </div>
         </div>
       )}
 
       {entries.length === 0 && (
-        <div class="card stack-sm" style="background: var(--primary-soft); border-color: var(--primary-border)">
-          <strong>欢迎使用语境背词</strong>
+        <div
+          class="card stack-sm"
+          style="background: var(--primary-soft); border-color: var(--primary-border)"
+        >
+          <strong>{m.welcomeTitle}</strong>
           <p class="small muted" style="margin: 0">
-            还没有收录任何生词。粘贴一段英文上下文，点选词或词组即可查韦氏词典并保存到单词本。
+            {m.welcomeDesc}
           </p>
           <div>
             <button
@@ -157,7 +181,7 @@ export function HomePage() {
               class="btn btn-primary"
               onClick={() => navigate('/add')}
             >
-              粘贴第一段上下文
+              {m.pasteFirstContext}
             </button>
           </div>
         </div>
@@ -165,6 +189,7 @@ export function HomePage() {
 
       <div class="stack">
         {wordbooks.map((wb) => {
+          const wbLang = getWordbookLang(wb)
           const wbEntries = entries.filter((e) => e.wordbookId === wb.id)
           const total = wbEntries.length
           const dueCount = wbEntries.filter(
@@ -180,7 +205,12 @@ export function HomePage() {
             >
               <div class="row-between">
                 <div>
-                  <strong style="font-size: 1.1rem">{wb.name}</strong>
+                  <div class="row" style="gap: 6px">
+                    <strong style="font-size: 1.1rem">{wb.name}</strong>
+                    <span class="badge">
+                      {wbLang === 'yue' ? m.langBadgeYue : m.langBadgeEn}
+                    </span>
+                  </div>
                   {wb.description && (
                     <div class="small muted" style="margin-top: 2px">
                       {wb.description}
@@ -188,12 +218,12 @@ export function HomePage() {
                   )}
                 </div>
                 <div class="row">
-                  <span class="badge">总计 {total}</span>
+                  <span class="badge">{m.badgeTotal(total)}</span>
                   <span class={`badge ${dueCount > 0 ? 'badge-warning' : ''}`}>
-                    今日到期 {dueCount}
+                    {m.badgeDue(dueCount)}
                   </span>
                   <span class={`badge ${newCount > 0 ? 'badge-primary' : ''}`}>
-                    新词 {newCount}
+                    {m.badgeNew(newCount)}
                   </span>
                 </div>
               </div>
@@ -210,7 +240,7 @@ export function HomePage() {
                     navigate(`/review?wordbook=${encodeURIComponent(wb.id)}`)
                   }
                 >
-                  只背这本
+                  {m.reviewOnlyThis}
                 </button>
                 <button
                   type="button"
@@ -222,21 +252,21 @@ export function HomePage() {
                     setEditError('')
                   }}
                 >
-                  改名 / 简介
+                  {m.editNameDesc}
                 </button>
                 <button
                   type="button"
                   class="btn btn-sm"
                   onClick={() => handleExportCsv(wb)}
                 >
-                  导出 CSV
+                  {m.exportCsv}
                 </button>
                 <button
                   type="button"
                   class="btn btn-sm btn-danger-outline"
                   onClick={() => setDeletingWb(wb)}
                 >
-                  删除
+                  {m.delete}
                 </button>
               </div>
             </div>
@@ -252,12 +282,12 @@ export function HomePage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div class="modal-header">
-              <strong>编辑单词本</strong>
+              <strong>{m.editWordbookTitle}</strong>
             </div>
             <div class="modal-body stack-sm">
               {editError && <div class="alert alert-danger">{editError}</div>}
               <div class="field">
-                <label class="field-label">名称</label>
+                <label class="field-label">{m.wbNameLabel}</label>
                 <input
                   class="input"
                   value={editName}
@@ -265,7 +295,7 @@ export function HomePage() {
                 />
               </div>
               <div class="field">
-                <label class="field-label">简介（可选）</label>
+                <label class="field-label">{m.wbDescLabel}</label>
                 <input
                   class="input"
                   value={editDesc}
@@ -279,14 +309,14 @@ export function HomePage() {
                 class="btn"
                 onClick={() => setEditingWb(null)}
               >
-                取消
+                {m.cancel}
               </button>
               <button
                 type="button"
                 class="btn btn-primary"
                 onClick={() => void handleEditSave()}
               >
-                保存
+                {m.save}
               </button>
             </div>
           </div>
@@ -295,13 +325,9 @@ export function HomePage() {
 
       <ConfirmDialog
         open={Boolean(deletingWb)}
-        title="删除单词本"
-        message={
-          deletingWb
-            ? `确定要删除单词本「${deletingWb.name}」及其所有生词条目吗？同步后也会删除远端对应数据文件。`
-            : ''
-        }
-        confirmLabel="确认删除"
+        title={m.deleteWordbookTitle}
+        message={deletingWb ? m.deleteWordbookConfirm(deletingWb.name) : ''}
+        confirmLabel={m.confirmDelete}
         danger
         onConfirm={() => void handleDelete()}
         onCancel={() => setDeletingWb(null)}

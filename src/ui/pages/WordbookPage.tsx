@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
-import type { Entry, EntryStatus, ReviewStage } from '../../core/types'
+import {
+  getEntryLang,
+  getWordbookLang,
+  type Entry,
+  type EntryStatus,
+  type ReviewStage
+} from '../../core/types'
+import { formatDictItemPos } from '../../core/wordshkTags'
 import { runPendingBackfill } from '../../dict/backfill'
+import { useI18n } from '../../i18n'
 import { deleteEntry } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { navigate } from '../router'
@@ -26,7 +34,11 @@ function formatShortDate(ms: number): string {
   return `${d.getFullYear()}-${m}-${day}`
 }
 
-function getEntryDefSummary(entry: Entry): string {
+function getEntryDefSummary(
+  entry: Entry,
+  pendingText: string,
+  notfoundText: string
+): string {
   const selectedTexts: string[] = []
   for (const occ of entry.occurrences) {
     if (occ.deleted || !occ.senses) continue
@@ -39,12 +51,13 @@ function getEntryDefSummary(entry: Entry): string {
   }
   const firstDef = entry.dict?.items[0]?.defs[0]
   if (firstDef) return firstDef
-  if (entry.status === 'pending') return '待补查'
-  if (entry.status === 'notfound') return '查无此词'
+  if (entry.status === 'pending') return pendingText
+  if (entry.status === 'notfound') return notfoundText
   return ''
 }
 
 export function WordbookPage({ wordbookId }: WordbookPageProps) {
+  const { lang: uiLang, m } = useI18n()
   const isAll = wordbookId === 'all'
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
@@ -71,7 +84,10 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   }, [allEntries, isAll, wordbookId, wbNameMap])
 
   const pendingCount = useMemo(
-    () => scopedEntries.filter((e) => e.status === 'pending').length,
+    () =>
+      scopedEntries.filter(
+        (e) => e.status === 'pending' && getEntryLang(e) === 'en'
+      ).length,
     [scopedEntries]
   )
 
@@ -109,13 +125,15 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   if (!isAll && !currentWb) {
     return (
       <div class="card stack-sm">
-        <strong>找不到该单词本</strong>
+        <strong>{m.wordbookNotFound}</strong>
         <button type="button" class="btn" onClick={() => navigate('/wordbooks')}>
-          返回单词本列表
+          {m.backToWordbooks}
         </button>
       </div>
     )
   }
+
+  const currentWbLang = currentWb ? getWordbookLang(currentWb) : null
 
   const handleManualBackfill = async () => {
     setBackfilling(true)
@@ -123,15 +141,15 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
       const res = await runPendingBackfill()
       await refreshAppState()
       if (res.stoppedReason === 'no_key') {
-        showToast('未配置韦氏密钥，请先在「设置」中填写。')
+        showToast(m.backfillNoKey)
       } else if (res.stoppedReason === 'offline') {
-        showToast('当前离线，无法补查。')
+        showToast(m.backfillOffline)
       } else if (res.stoppedReason === 'quota_exceeded') {
-        showToast('今日韦氏 API 额度已达上限，已停止补查。')
+        showToast(m.backfillQuota)
       } else if (res.processed === 0) {
-        showToast('没有需要补查的词条。')
+        showToast(m.backfillNone)
       } else {
-        showToast(`已补查 ${res.processed} 条（查得 ${res.found} 条，查无 ${res.notfound} 条）。`)
+        showToast(m.backfillDone(res.processed, res.found, res.notfound))
       }
     } finally {
       setBackfilling(false)
@@ -139,12 +157,12 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   }
 
   const handleExportCsv = () => {
-    const csv = exportEntriesToCsv(filtered, wbNameMap)
+    const csv = exportEntriesToCsv(filtered, wbNameMap, uiLang)
     const filename = isAll
-      ? '全部生词.csv'
-      : `${currentWb?.name ?? '单词本'}.csv`
+      ? m.exportAllCsvFile
+      : `${currentWb?.name ?? 'wordbook'}.csv`
     downloadTextFile(filename, csv, 'text/csv;charset=utf-8')
-    showToast(`已导出 ${filtered.length} 条生词到 CSV。`)
+    showToast(m.exportedCountCsvToast(filtered.length))
   }
 
   const handleDeleteEntry = async () => {
@@ -153,14 +171,23 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
     await deleteEntry(deletingEntry.id)
     setDeletingEntry(null)
     await refreshAppState()
-    showToast(`已删除「${key}」。`)
+    showToast(m.deletedEntryToast(key))
   }
 
   return (
     <div class="stack">
       <div class="page-header">
         <div>
-          <h1 class="page-title">{isAll ? '全部单词本生词' : currentWb?.name}</h1>
+          <div class="row" style="gap: 8px">
+            <h1 class="page-title">
+              {isAll ? m.allWordbooksTitle : currentWb?.name}
+            </h1>
+            {currentWbLang && (
+              <span class="badge">
+                {currentWbLang === 'yue' ? m.langBadgeYue : m.langBadgeEn}
+              </span>
+            )}
+          </div>
           {currentWb?.description && (
             <div class="small muted">{currentWb.description}</div>
           )}
@@ -175,7 +202,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               navigate(`/wordbooks/${encodeURIComponent(next)}`)
             }}
           >
-            <option value="all">全部单词本</option>
+            <option value="all">{m.allWordbooksOption}</option>
             {wordbooks.map((wb) => (
               <option key={wb.id} value={wb.id}>
                 {wb.name}
@@ -190,11 +217,11 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                 navigate(`/review?wordbook=${encodeURIComponent(wordbookId)}`)
               }
             >
-              只背这本
+              {m.reviewOnlyThis}
             </button>
           )}
           <button type="button" class="btn" onClick={handleExportCsv}>
-            导出 CSV
+            {m.exportCsv}
           </button>
         </div>
       </div>
@@ -203,7 +230,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
       <div class="card stack-sm">
         <input
           class="input"
-          placeholder="搜索条目键、上下文原文或来源标签…"
+          placeholder={m.searchEntriesPlaceholder}
           value={search}
           onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
         />
@@ -216,9 +243,21 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               setStageFilter((e.target as HTMLSelectElement).value as 'all' | ReviewStage)
             }
           >
-            <option value="all">全部阶段</option>
-            <option value="recognition">认读</option>
-            <option value="spelling">拼写</option>
+            <option value="all">{m.filterAllStages}</option>
+            <option value="recognition">
+              {currentWbLang === 'yue'
+                ? m.stageYue1
+                : currentWbLang === 'en'
+                  ? m.stageEn1
+                  : `${m.stageEn1} / ${m.stageYue1}`}
+            </option>
+            <option value="spelling">
+              {currentWbLang === 'yue'
+                ? m.stageYue2
+                : currentWbLang === 'en'
+                  ? m.stageEn2
+                  : `${m.stageEn2} / ${m.stageYue2}`}
+            </option>
           </select>
 
           <select
@@ -229,10 +268,10 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               setStatusFilter((e.target as HTMLSelectElement).value as 'all' | EntryStatus)
             }
           >
-            <option value="all">全部状态</option>
-            <option value="pending">待补查</option>
-            <option value="notfound">查无</option>
-            <option value="ok">已查得</option>
+            <option value="all">{m.filterAllStatus}</option>
+            <option value="pending">{m.statusPending}</option>
+            <option value="notfound">{m.statusNotfound}</option>
+            <option value="ok">{m.statusOk}</option>
           </select>
 
           <select
@@ -243,9 +282,9 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               setSortField((e.target as HTMLSelectElement).value as SortField)
             }
           >
-            <option value="createdAt">按收录时间</option>
-            <option value="due">按下次复习时间</option>
-            <option value="key">按字母顺序</option>
+            <option value="createdAt">{m.sortCreatedAt}</option>
+            <option value="due">{m.sortDue}</option>
+            <option value="key">{m.sortKey}</option>
           </select>
 
           <button
@@ -253,7 +292,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
             class="btn btn-sm"
             onClick={() => setSortAsc((v) => !v)}
           >
-            {sortAsc ? '正序 ↑' : '倒序 ↓'}
+            {sortAsc ? m.sortAsc : m.sortDesc}
           </button>
 
           {pendingCount > 0 && (
@@ -263,7 +302,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               disabled={backfilling}
               onClick={() => void handleManualBackfill()}
             >
-              {backfilling ? '补查中…' : `手动补查（${pendingCount}）`}
+              {backfilling ? m.backfilling : m.manualBackfill(pendingCount)}
             </button>
           )}
         </div>
@@ -273,13 +312,27 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
       <div class="card" style="padding: 0; overflow: hidden">
         {filtered.length === 0 ? (
           <div style="padding: 24px; text-align: center" class="muted">
-            当前筛选条件下暂无生词条目。
+            {m.noEntriesMatch}
           </div>
         ) : (
           filtered.map((entry) => {
-            const fl = entry.dict?.items[0]?.fl
-            const summary = getEntryDefSummary(entry)
+            const firstItem = entry.dict?.items[0]
+            const fl = firstItem ? formatDictItemPos(firstItem, uiLang) : ''
+            const summary = getEntryDefSummary(
+              entry,
+              m.statusPending,
+              m.statusNotfound
+            )
             const wbName = wbNameMap.get(entry.wordbookId) ?? ''
+            const isYue = getEntryLang(entry) === 'yue'
+            const stageText = isYue
+              ? entry.card.stage === 'spelling'
+                ? m.stageYue2
+                : m.stageYue1
+              : entry.card.stage === 'spelling'
+                ? m.stageEn2
+                : m.stageEn1
+
             return (
               <div
                 key={entry.id}
@@ -291,10 +344,10 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                     <strong>{entry.key}</strong>
                     {fl && <span class="badge">{fl}</span>}
                     {entry.status === 'pending' && (
-                      <span class="badge badge-warning">待补查</span>
+                      <span class="badge badge-warning">{m.statusPending}</span>
                     )}
                     {entry.status === 'notfound' && (
-                      <span class="badge badge-danger">查无</span>
+                      <span class="badge badge-danger">{m.statusNotfound}</span>
                     )}
                     {isAll && wbName && (
                       <span class="badge badge-primary">{wbName}</span>
@@ -320,12 +373,12 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                         entry.card.stage === 'spelling' ? 'badge-success' : ''
                       }`}
                     >
-                      {entry.card.stage === 'spelling' ? '拼写' : '认读'}
+                      {stageText}
                     </span>
                     <span class="small muted">
                       {entry.card.fsrs.reps === 0
-                        ? '新词'
-                        : `下次 ${formatShortDate(entry.card.fsrs.due)}`}
+                        ? m.cardNew
+                        : m.nextReviewDate(formatShortDate(entry.card.fsrs.due))}
                     </span>
                   </div>
                   <button
@@ -336,7 +389,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                       setDeletingEntry(entry)
                     }}
                   >
-                    删除
+                    {m.delete}
                   </button>
                 </div>
               </div>
@@ -347,13 +400,9 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
 
       <ConfirmDialog
         open={Boolean(deletingEntry)}
-        title="删除生词条目"
-        message={
-          deletingEntry
-            ? `确定要删除生词「${deletingEntry.key}」及其全部出处与复习记录吗？`
-            : ''
-        }
-        confirmLabel="确认删除"
+        title={m.deleteEntryTitle}
+        message={deletingEntry ? m.deleteEntryConfirm(deletingEntry.key) : ''}
+        confirmLabel={m.confirmDelete}
         danger
         onConfirm={() => void handleDeleteEntry()}
         onCancel={() => setDeletingEntry(null)}

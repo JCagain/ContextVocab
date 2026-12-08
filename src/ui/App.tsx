@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import { AddPage } from './pages/AddPage'
@@ -14,17 +15,18 @@ interface AppProps {
 }
 
 export function App({ onApplyPwaUpdate }: AppProps) {
+  const { m } = useI18n()
   const fatalErr = fatalStorageErrorSignal.value
   if (fatalErr) {
     return (
       <div class="fatal-screen">
         <div class="fatal-box stack-sm">
           <h1 style="margin: 0; font-size: 1.25rem; color: var(--danger)">
-            本地存储不可用
+            {m.fatalStorageTitle}
           </h1>
           <p style="margin: 0">{fatalErr.message}</p>
           <p class="small muted" style="margin: 0">
-            为防止数据丢失，已禁止继续写入。请检查浏览器存储空间或退出无痕模式后刷新页面。
+            {m.fatalStorageHint}
           </p>
         </div>
       </div>

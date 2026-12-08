@@ -2,6 +2,7 @@ import { render } from 'preact'
 import { registerSW } from 'virtual:pwa-register'
 import './styles.css'
 import { runPendingBackfill } from './dict/backfill'
+import { applyDocumentLocale, detectInitialUiLang, getMessages } from './i18n'
 import {
   classifyStorageError,
   setStorageFatalListener,
@@ -18,6 +19,8 @@ import {
   showToast,
   syncStatusSignal
 } from './ui/state'
+
+applyDocumentLocale(detectInitialUiLang())
 
 let applyPwaUpdate = () => {
   window.location.reload()
@@ -75,7 +78,7 @@ async function bootstrap(): Promise<void> {
           void refreshAppState()
         }
         if (res.quotaWarning) {
-          showToast('今日韦氏 API 用量已达 900 次，接近每日 1000 次上限。', 4000)
+          showToast(getMessages().quotaToastWarning, 4000)
         }
       })
     }
@@ -85,10 +88,7 @@ async function bootstrap(): Promise<void> {
   } catch (err) {
     const classified =
       classifyStorageError(err) ??
-      new StorageUnavailableError(
-        'unavailable',
-        '初始化浏览器本地存储失败，请检查浏览器隐私或存储设置后重试。'
-      )
+      new StorageUnavailableError('unavailable', getMessages().initStorageFail)
     fatalStorageErrorSignal.value = classified
   }
 }

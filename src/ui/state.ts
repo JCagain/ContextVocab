@@ -8,6 +8,7 @@ import {
   type SyncStatusInfo,
   type WordbookMeta
 } from '../core/types'
+import { applyDocumentLocale, detectInitialUiLang, getMessages } from '../i18n'
 import {
   ensureDefaultWordbook,
   getAllEntries,
@@ -45,6 +46,8 @@ export function showToast(message: string, durationMs = 2800): void {
 }
 
 export function applyAppearanceVars(settings: SyncedSettings): void {
+  const effectiveLang = settings.uiLang ?? detectInitialUiLang()
+  applyDocumentLocale(effectiveLang)
   if (typeof document === 'undefined') return
   const root = document.documentElement
   const fontSize = settings.appearance.fontSize || DEFAULT_FONT_SIZE
@@ -55,7 +58,9 @@ export function applyAppearanceVars(settings: SyncedSettings): void {
 
 export async function refreshAppState(ensureDefault = false): Promise<void> {
   if (ensureDefault) {
-    await ensureDefaultWordbook()
+    const preSettings = await getSyncedSettings()
+    const lang = preSettings.uiLang ?? detectInitialUiLang()
+    await ensureDefaultWordbook('en', getMessages(lang).defaultWordbookEn)
   }
   const [wordbooks, entries, settings, todayUsage] = await Promise.all([
     getAllWordbooks(false),
@@ -75,7 +80,7 @@ export function playAudioUrl(url?: string): void {
   if (!url) return
   const audio = new Audio(url)
   audio.play().catch(() => {
-    showToast('音频播放失败，请检查网络或浏览器音频权限。')
+    showToast(getMessages().audioPlayFail)
   })
 }
 

@@ -17,9 +17,10 @@ export default defineConfig({
         'icons/icon-maskable-512.png'
       ],
       manifest: {
-        name: '语境背词',
-        short_name: '语境背词',
-        description: '在真实英文语境中点选查词、多单词本管理与 FSRS 间隔重复背词工具',
+        name: 'ContextVocab · 语境背词',
+        short_name: 'ContextVocab',
+        description:
+          'Context-first vocabulary builder & FSRS spaced repetition for English and Cantonese (Words.hk)',
         lang: 'zh-CN',
         display: 'standalone',
         start_url: BASE_PATH,
@@ -48,7 +49,21 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        globIgnores: ['**/dict/**'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              url.pathname.includes('/dict/') && url.pathname.endsWith('.json'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'wordshk-dict-v2',
+              expiration: {
+                maxEntries: 64
+              }
+            }
+          }
+        ]
       }
     })
   ]

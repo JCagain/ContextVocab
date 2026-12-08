@@ -1,3 +1,4 @@
+import { setUiLang, useI18n } from '../../i18n'
 import { syncEngine } from '../../sync/engine'
 import { currentRoute, navigate } from '../router'
 import { pwaUpdateAvailableSignal, syncStatusSignal } from '../state'
@@ -6,31 +7,30 @@ interface TopBarProps {
   onApplyPwaUpdate: () => void
 }
 
-function getSyncLabel(): { text: string; className: string } {
-  const status = syncStatusSignal.value
-  switch (status.kind) {
-    case 'unconfigured':
-      return { text: '未配置同步', className: 'sync-badge' }
-    case 'synced':
-      return { text: '已同步', className: 'sync-badge synced' }
-    case 'syncing':
-      return { text: '同步中…', className: 'sync-badge syncing' }
-    case 'pending':
-      return {
-        text: `待同步 ${status.pendingCount} 项`,
-        className: 'sync-badge pending'
-      }
-    case 'offline':
-      return { text: '离线', className: 'sync-badge offline' }
-    case 'error':
-      return { text: '同步出错', className: 'sync-badge error' }
-  }
-}
-
 export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
+  const { lang, m } = useI18n()
   const route = currentRoute.value
-  const syncLabel = getSyncLabel()
   const status = syncStatusSignal.value
+
+  const syncLabel = (() => {
+    switch (status.kind) {
+      case 'unconfigured':
+        return { text: m.syncUnconfigured, className: 'sync-badge' }
+      case 'synced':
+        return { text: m.syncSynced, className: 'sync-badge synced' }
+      case 'syncing':
+        return { text: m.syncSyncing, className: 'sync-badge syncing' }
+      case 'pending':
+        return {
+          text: m.syncPending(status.pendingCount),
+          className: 'sync-badge pending'
+        }
+      case 'offline':
+        return { text: m.syncOffline, className: 'sync-badge offline' }
+      case 'error':
+        return { text: m.syncError, className: 'sync-badge error' }
+    }
+  })()
 
   return (
     <>
@@ -41,12 +41,12 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
           tabIndex={0}
           onClick={onApplyPwaUpdate}
         >
-          有新版本，点击刷新
+          {m.pwaUpdateBanner}
         </div>
       )}
       <header class="topbar">
         <div class="topbar-inner">
-          <nav class="topbar-nav" aria-label="主导航">
+          <nav class="topbar-nav" aria-label={m.navMainAria}>
             <a
               href="#/"
               class={`nav-link ${route.page === 'add' ? 'active' : ''}`}
@@ -55,7 +55,7 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                 navigate('/')
               }}
             >
-              + 录入
+              {m.navAdd}
             </a>
             <a
               href="#/review"
@@ -65,7 +65,7 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                 navigate('/review')
               }}
             >
-              背单词
+              {m.navReview}
             </a>
             <a
               href="#/wordbooks"
@@ -81,7 +81,7 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                 navigate('/wordbooks')
               }}
             >
-              单词本
+              {m.navWordbooks}
             </a>
             <a
               href="#/settings"
@@ -91,7 +91,7 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                 navigate('/settings')
               }}
             >
-              设置
+              {m.navSettings}
             </a>
           </nav>
 
@@ -121,9 +121,17 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                   void syncEngine.syncNow()
                 }}
               >
-                立即同步
+                {m.syncNow}
               </button>
             )}
+            <button
+              type="button"
+              class="btn btn-sm"
+              title={m.switchUiLangTitle}
+              onClick={() => void setUiLang(lang === 'zh' ? 'en' : 'zh')}
+            >
+              {m.switchUiLangLabel}
+            </button>
           </div>
         </div>
       </header>

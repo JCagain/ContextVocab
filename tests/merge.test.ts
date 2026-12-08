@@ -188,6 +188,50 @@ describe('merge rules', () => {
     expect(merged.mwCollegiateKeyUpdatedAt).toBe(500)
   })
 
+  it('preserves wordbook/entry lang, uiLang, and lastYueWordbookId across sync merges', () => {
+    const wbLocal: WordbookMeta = {
+      id: 'wb-yue',
+      name: '粵語筆記',
+      kind: 'manual',
+      lang: 'yue',
+      createdAt: 10,
+      updatedAt: 100
+    }
+    const wbRemote: WordbookMeta = {
+      id: 'wb-yue',
+      name: '粵語筆記 Renamed',
+      kind: 'manual',
+      lang: 'yue',
+      createdAt: 10,
+      updatedAt: 200
+    }
+    const mergedWb = mergeWordbooks([wbLocal], [wbRemote], 500)
+    expect(mergedWb[0].lang).toBe('yue')
+    expect(mergedWb[0].name).toBe('粵語筆記 Renamed')
+
+    const eLocal = makeEntry('e-yue', '尾班車', { lang: 'yue', metaUpdatedAt: 100 })
+    const eRemote = makeEntry('e-yue', '尾班車', { lang: 'yue', metaUpdatedAt: 200 })
+    const mergedE = mergeEntries([eLocal], [eRemote], 500)
+    expect(mergedE[0].lang).toBe('yue')
+
+    const sLocal = createDefaultSettings(100)
+    sLocal.uiLang = 'zh'
+    sLocal.uiLangUpdatedAt = 200
+    sLocal.lastYueWordbookId = 'wb-yue-1'
+    sLocal.prefsUpdatedAt = 500
+
+    const sRemote = createDefaultSettings(100)
+    sRemote.uiLang = 'en'
+    sRemote.uiLangUpdatedAt = 400
+    sRemote.lastYueWordbookId = 'wb-yue-2'
+    sRemote.prefsUpdatedAt = 300
+
+    const mergedS = mergeSettings(sLocal, sRemote)
+    expect(mergedS.uiLang).toBe('en')
+    expect(mergedS.uiLangUpdatedAt).toBe(400)
+    expect(mergedS.lastYueWordbookId).toBe('wb-yue-1')
+  })
+
   it('merges usage taking max per device per day and keeps only recent 7 days', () => {
     const now = new Date('2026-12-02T12:00:00Z').getTime()
     const local: UsageRecord[] = [

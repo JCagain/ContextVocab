@@ -2,12 +2,15 @@ import type { IDBPObjectStore } from 'idb'
 import {
   createDefaultSettings,
   DAILY_MW_HARD_LIMIT,
+  getEntryLang,
+  getWordbookLang,
   type DeviceLocal,
   type Entry,
   type ExportBundle,
   type MwDictSource,
   type Occurrence,
   type SyncedSettings,
+  type TargetLang,
   type UsageRecord,
   type WordbookMeta
 } from '../core/types'
@@ -187,7 +190,8 @@ export async function saveWordbook(
 
 export async function createWordbook(
   name: string,
-  description?: string
+  description?: string,
+  lang: TargetLang = 'en'
 ): Promise<WordbookMeta> {
   const trimmed = name.trim()
   if (!trimmed) {
@@ -203,6 +207,7 @@ export async function createWordbook(
     name: trimmed,
     description: description?.trim() || undefined,
     kind: 'manual',
+    lang,
     createdAt: now,
     updatedAt: now
   }
@@ -277,10 +282,23 @@ export async function deleteWordbook(id: string): Promise<void> {
   }
 }
 
-export async function ensureDefaultWordbook(): Promise<WordbookMeta> {
+export async function ensureDefaultWordbook(
+  lang: TargetLang = 'en',
+  defaultName?: string
+): Promise<WordbookMeta> {
   const active = await getAllWordbooks(false)
-  if (active.length > 0) return active[0]
-  return createWordbook('默认单词本')
+  const matching = active.filter((w) => getWordbookLang(w) === lang)
+  if (matching.length > 0) return matching[0]
+
+  const baseName =
+    defaultName?.trim() || (lang === 'yue' ? '粤语单词本' : '默认单词本')
+  const nameTaken = active.some(
+    (w) => w.name.trim().toLowerCase() === baseName.toLowerCase()
+  )
+  const finalName = nameTaken
+    ? `${baseName} (${lang === 'yue' ? '粵' : 'EN'})`
+    : baseName
+  return createWordbook(finalName, undefined, lang)
 }
 
 // --- Entries ---
@@ -323,6 +341,12 @@ export async function saveEntry(
 ): Promise<void> {
   try {
     const db = await getDB()
+    if (!entry.deleted) {
+      const wb = await db.get('wordbooks', entry.wordbookId)
+      if (wb && getWordbookLang(wb) !== getEntryLang(entry)) {
+        throw new Error('Cannot save an entry into a wordbook of a different language.')
+      }
+    }
     await db.put('entries', entry)
     if (syncOutbox) {
       await enqueueOutbox([wordbookFilePath(entry.wordbookId)])
@@ -425,6 +449,14 @@ export async function moveEntryToWordbook(
   }
   if (source.wordbookId === targetWordbookId) {
     return source
+  }
+
+  const targetWb = await getWordbook(targetWordbookId)
+  if (!targetWb) {
+    throw new Error('找不到目标单词本。')
+  }
+  if (getWordbookLang(targetWb) !== getEntryLang(source)) {
+    throw new Error('Cannot move an entry into a wordbook of a different language.')
   }
 
   const now = Date.now()

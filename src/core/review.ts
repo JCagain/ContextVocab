@@ -221,6 +221,23 @@ export function getSpellingAnswerParts(
   return [entry.key]
 }
 
+export function getEntryJyutping(entry: Entry): string {
+  const readings: string[] = []
+  const seen = new Set<string>()
+  for (const item of entry.dict?.items ?? []) {
+    const raw = item.ipa?.trim()
+    if (!raw) continue
+    for (const part of raw.split(' / ')) {
+      const clean = part.trim()
+      if (clean && !seen.has(clean)) {
+        seen.add(clean)
+        readings.push(clean)
+      }
+    }
+  }
+  return readings.join(' / ')
+}
+
 export function maskContextForSpelling(
   context: string,
   ranges: [number, number][]

@@ -1,3 +1,5 @@
+import { useI18n } from '../../i18n'
+
 interface ConfirmDialogProps {
   open: boolean
   title: string
@@ -13,12 +15,13 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = '确认',
-  cancelLabel = '取消',
+  confirmLabel,
+  cancelLabel,
   danger = false,
   onConfirm,
   onCancel
 }: ConfirmDialogProps) {
+  const { m } = useI18n()
   if (!open) return null
   return (
     <div class="modal-backdrop" onClick={onCancel}>
@@ -35,14 +38,14 @@ export function ConfirmDialog({
         </div>
         <div class="modal-footer" style="justify-content: flex-end">
           <button type="button" class="btn" onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? m.cancel}
           </button>
           <button
             type="button"
             class={`btn ${danger ? 'btn-danger' : 'btn-primary'}`}
             onClick={onConfirm}
           >
-            {confirmLabel}
+            {confirmLabel ?? m.confirm}
           </button>
         </div>
       </div>

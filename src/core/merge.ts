@@ -31,6 +31,8 @@ export function mergeWordbookMeta(a: WordbookMeta, b: WordbookMeta): WordbookMet
     }
   }
   const { deleted: _d, deletedAt: _da, ...clean } = base
+  const lang = base.lang ?? a.lang ?? b.lang
+  if (lang) clean.lang = lang
   return clean
 }
 
@@ -120,9 +122,11 @@ export function mergeEntry(a: Entry, b: Entry, now = Date.now()): Entry {
   const delB = b.deleted ? (b.deletedAt ?? 0) : -1
   const maxDeletedAt = Math.max(delA, delB)
 
+  const lang = metaWinner.lang ?? a.lang ?? b.lang
   const merged: Entry = {
     id: a.id,
     wordbookId: metaWinner.wordbookId,
+    ...(lang ? { lang } : {}),
     key: metaWinner.key,
     status: metaWinner.status,
     query: metaWinner.query,
@@ -175,11 +179,17 @@ export function mergeSettings(
   const localColUpdatedAt = local.mwCollegiateKeyUpdatedAt ?? 0
   const remoteColUpdatedAt = remote.mwCollegiateKeyUpdatedAt ?? 0
   const mwColFromRemote = remoteColUpdatedAt > localColUpdatedAt
+  const localUiUpdatedAt = local.uiLangUpdatedAt ?? 0
+  const remoteUiUpdatedAt = remote.uiLangUpdatedAt ?? 0
+  const uiLangFromRemote = remoteUiUpdatedAt > localUiUpdatedAt
   const appFromRemote = remote.appearance.updatedAt > local.appearance.updatedAt
   const labelsFromRemote =
     remote.savedLabels.updatedAt > local.savedLabels.updatedAt
   const fsrsFromRemote = remote.fsrs.updatedAt > local.fsrs.updatedAt
   const prefsFromRemote = remote.prefsUpdatedAt > local.prefsUpdatedAt
+
+  const resolvedUiLang = uiLangFromRemote ? remote.uiLang : local.uiLang
+  const resolvedUiLangUpdatedAt = uiLangFromRemote ? remoteUiUpdatedAt : localUiUpdatedAt
 
   return {
     mwKey: mwFromRemote ? remote.mwKey : local.mwKey,
@@ -190,12 +200,17 @@ export function mergeSettings(
     mwCollegiateKeyUpdatedAt: mwColFromRemote
       ? remoteColUpdatedAt
       : localColUpdatedAt,
+    ...(resolvedUiLang ? { uiLang: resolvedUiLang } : {}),
+    uiLangUpdatedAt: resolvedUiLangUpdatedAt,
     appearance: appFromRemote ? { ...remote.appearance } : { ...local.appearance },
     savedLabels: labelsFromRemote
       ? { items: [...remote.savedLabels.items], updatedAt: remote.savedLabels.updatedAt }
       : { items: [...local.savedLabels.items], updatedAt: local.savedLabels.updatedAt },
     fsrs: fsrsFromRemote ? { ...remote.fsrs } : { ...local.fsrs },
     lastWordbookId: prefsFromRemote ? remote.lastWordbookId : local.lastWordbookId,
+    lastYueWordbookId: prefsFromRemote
+      ? remote.lastYueWordbookId
+      : local.lastYueWordbookId,
     reviewScopeIds: prefsFromRemote
       ? remote.reviewScopeIds
         ? [...remote.reviewScopeIds]

@@ -1,4 +1,16 @@
+import type { TargetLang } from './types'
+
 export const TOKEN_REGEX = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g
+const ENG_START_REGEX = /^[A-Za-z]+(?:['’-][A-Za-z]+)*/
+const HAN_CHAR_REGEX = /\p{Script=Han}/u
+
+export type CantoneseSegMode = 'word' | 'char'
+
+export interface CantoneseWordMatcher {
+  maxWordLen: number
+  hasWord: (word: string) => boolean
+  normalizeS2T?: (text: string) => string
+}
 
 export interface TokenSegment {
   type: 'token'
@@ -88,6 +100,123 @@ export function tokenizeContext(context: string): ContextSegment[] {
   return segments
 }
 
+export function detectContextLang(text: string): TargetLang {
+  return HAN_CHAR_REGEX.test(text) ? 'yue' : 'en'
+}
+
+function isHanChar(ch: string): boolean {
+  return HAN_CHAR_REGEX.test(ch)
+}
+
+function joinCantoneseTokens(words: string[]): string {
+  if (words.length === 0) return ''
+  let out = words[0]
+  for (let i = 1; i < words.length; i++) {
+    const prev = out
+    const curr = words[i]
+    if (/[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(curr)) {
+      out += ` ${curr}`
+    } else {
+      out += curr
+    }
+  }
+  return out
+}
+
+/**
+ * 按粤语规则切分上下文：支持正向最大匹配词典分词（'word'）与单字切分（'char'），
+ * 内嵌英文单词整词切分，完整保留代理对粤字与 UTF-16 偏移量。
+ */
+export function tokenizeCantoneseContext(
+  context: string,
+  mode: CantoneseSegMode = 'word',
+  matcher?: CantoneseWordMatcher
+): ContextSegment[] {
+  const segments: ContextSegment[] = []
+  let tokenIndex = 0
+  let offset = 0
+  let textStart: number | null = null
+
+  const flushText = (endOffset: number) => {
+    if (textStart !== null && endOffset > textStart) {
+      segments.push({
+        type: 'text',
+        text: context.slice(textStart, endOffset),
+        start: textStart,
+        end: endOffset
+      })
+    }
+    textStart = null
+  }
+
+  while (offset < context.length) {
+    const cp = context.codePointAt(offset)
+    if (cp === undefined) break
+    const ch = String.fromCodePoint(cp)
+
+    if (isHanChar(ch)) {
+      flushText(offset)
+      let matchedEnd = offset + ch.length
+
+      if (mode === 'word' && matcher && matcher.maxWordLen > 1) {
+        const hanEnds: number[] = []
+        let scan = offset
+        while (scan < context.length && hanEnds.length < matcher.maxWordLen) {
+          const scanCp = context.codePointAt(scan)
+          if (scanCp === undefined) break
+          const scanCh = String.fromCodePoint(scanCp)
+          if (!isHanChar(scanCh)) break
+          scan += scanCh.length
+          hanEnds.push(scan)
+        }
+
+        for (let len = hanEnds.length; len >= 2; len--) {
+          const end = hanEnds[len - 1]
+          const cand = context.slice(offset, end)
+          const normalized = matcher.normalizeS2T ? matcher.normalizeS2T(cand) : cand
+          if (matcher.hasWord(cand) || (normalized !== cand && matcher.hasWord(normalized))) {
+            matchedEnd = end
+            break
+          }
+        }
+      }
+
+      segments.push({
+        type: 'token',
+        index: tokenIndex++,
+        text: context.slice(offset, matchedEnd),
+        start: offset,
+        end: matchedEnd
+      })
+      offset = matchedEnd
+      continue
+    }
+
+    const engMatch = ENG_START_REGEX.exec(context.slice(offset))
+    if (engMatch) {
+      flushText(offset)
+      const end = offset + engMatch[0].length
+      segments.push({
+        type: 'token',
+        index: tokenIndex++,
+        text: engMatch[0],
+        start: offset,
+        end
+      })
+      offset = end
+      continue
+    }
+
+    if (textStart === null) {
+      textStart = offset
+    }
+    offset += ch.length
+  }
+
+  flushText(context.length)
+  return segments
+}
+
 export function extractTokens(segments: ContextSegment[]): TokenSegment[] {
   const tokens: TokenSegment[] = []
   for (const seg of segments) {
@@ -120,7 +249,8 @@ export function areTokensContiguous(
 export function buildSpellingPartsFromRanges(
   context: string,
   ranges: [number, number][],
-  surface?: string[]
+  surface?: string[],
+  lang: TargetLang = 'en'
 ): string[] {
   if (ranges.length === 0) return []
   const sorted = ranges
@@ -142,7 +272,7 @@ export function buildSpellingPartsFromRanges(
       groups.push([curr.word])
     }
   }
-  return groups.map((g) => g.join(' '))
+  return groups.map((g) => (lang === 'yue' ? joinCantoneseTokens(g) : g.join(' ')))
 }
 
 /**
@@ -151,7 +281,8 @@ export function buildSpellingPartsFromRanges(
 export function buildSelectionFromTokens(
   context: string,
   tokens: TokenSegment[],
-  selectedIndices: number[]
+  selectedIndices: number[],
+  lang: TargetLang = 'en'
 ): TokenSelectionResult {
   const uniqueSorted = Array.from(new Set(selectedIndices))
     .filter((idx) => idx >= 0 && idx < tokens.length)
@@ -180,8 +311,15 @@ export function buildSelectionFromTokens(
     }
   }
 
-  const spellingParts = groups.map((g) => g.join(' '))
-  const query = surface.join(' ').toLowerCase()
+  const spellingParts = groups.map((g) =>
+    lang === 'yue' ? joinCantoneseTokens(g) : g.join(' ')
+  )
+  const rawQuery =
+    lang === 'yue' ? joinCantoneseTokens(surface) : surface.join(' ').toLowerCase()
+  const query =
+    lang === 'yue' && !/^[A-Za-z0-9\s'’-]+$/.test(rawQuery)
+      ? rawQuery
+      : rawQuery.toLowerCase()
   const preview = spellingParts.join(' … ')
 
   return {

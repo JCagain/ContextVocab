@@ -6,6 +6,7 @@ import {
   checkSpelling,
   createInitialCardState,
   deserializeFsrsCard,
+  getEntryJyutping,
   gradeToFsrsRating,
   maskContextForSpelling,
   maskDefinitionForSpelling,
@@ -155,12 +156,16 @@ describe('review queue & FSRS logic', () => {
       streak: 0
     })
 
-    // Spelling: easy or good (misspelled) stays spelling
+    // Spelling: easy, good, or hard stays in stage 2
     expect(nextStageAndStreak('spelling', 3, 'easy')).toEqual({
       stage: 'spelling',
       streak: 3
     })
     expect(nextStageAndStreak('spelling', 3, 'good')).toEqual({
+      stage: 'spelling',
+      streak: 3
+    })
+    expect(nextStageAndStreak('spelling', 3, 'hard')).toEqual({
       stage: 'spelling',
       streak: 3
     })
@@ -222,5 +227,43 @@ describe('review queue & FSRS logic', () => {
     ]
     const next = pickNextOccurrence(occs, 'o1', () => 0)
     expect(next?.id).toBe('o2')
+  })
+
+  it('extracts deduplicated Jyutping and masks contiguous Cantonese contexts for stage 2 hints', () => {
+    const yueEntry = makeEntry('尾班車', 'wb-yue', 0, 1000)
+    yueEntry.lang = 'yue'
+    yueEntry.dict = {
+      source: 'wordshk',
+      fetchedAt: 1000,
+      headword: '尾班車',
+      items: [
+        {
+          entryId: 'whk:1',
+          hw: '尾班車',
+          fl: '名詞',
+          ipa: 'mei5 baan1 ce1',
+          defs: ['the last scheduled train']
+        },
+        {
+          entryId: 'whk:1:1',
+          hw: '尾班車',
+          fl: '名詞',
+          ipa: 'mei5 baan1 ce1 / mei5 baan1 ce1',
+          defs: ['the last batch']
+        }
+      ]
+    }
+    expect(getEntryJyutping(yueEntry)).toBe('mei5 baan1 ce1')
+
+    expect(maskContextForSpelling('啱啱趕上咗尾班車。', [[5, 8]])).toBe(
+      '啱啱趕上咗____。'
+    )
+    expect(
+      maskContextForSpelling('啱啱趕上咗尾班車。', [
+        [5, 6],
+        [6, 7],
+        [7, 8]
+      ])
+    ).toBe('啱啱趕上咗____。')
   })
 })
