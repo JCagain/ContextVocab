@@ -2,9 +2,11 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
 import {
+  getEntryAudioUrl,
   getEntryLang,
   getWordbookLang,
   type DictData,
+  type DictItem,
   type Entry,
   type MwDictSource,
   type Occurrence,
@@ -427,9 +429,35 @@ export function EntryDetailPage({
     showToast(m.deletedOccToast)
   }
 
-  const primaryAudio = isYue
-    ? undefined
-    : entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
+  const primaryAudio = getEntryAudioUrl(entry)
+  const renderDictItemHeader = (item: DictItem) => {
+    const posLabel = formatDictItemPos(item, uiLang)
+    return (
+      <div class="row-between">
+        <div class="row">
+          <strong>{item.hw}</strong>
+          {posLabel && <span class="badge">{posLabel}</span>}
+          {item.unreviewed && (
+            <span class="badge badge-warning">{m.badgeUnreviewed}</span>
+          )}
+          {item.ipa && (
+            <span class="small muted">
+              {isYue ? item.ipa : `/${item.ipa}/`}
+            </span>
+          )}
+        </div>
+        {!isYue && item.audioUrl && (
+          <button
+            type="button"
+            class="btn btn-sm"
+            onClick={() => playAudioUrl(item.audioUrl)}
+          >
+            {m.pronounce}
+          </button>
+        )}
+      </div>
+    )
+  }
   const hasLearnersKey = Boolean(settingsSignal.value.mwKey.trim())
   const hasCollegiateKey = Boolean((settingsSignal.value.mwCollegiateKey ?? '').trim())
   const hasBothKeys = !isYue && hasLearnersKey && hasCollegiateKey
@@ -524,6 +552,15 @@ export function EntryDetailPage({
           )}
 
           <div class="row">
+            {editingKey && primaryAudio && (
+              <button
+                type="button"
+                class="btn btn-sm"
+                onClick={() => playAudioUrl(primaryAudio)}
+              >
+                {m.pronounce}
+              </button>
+            )}
             {entry.status === 'pending' && (
               <span class="badge badge-warning">{m.statusPending}</span>
             )}
@@ -697,11 +734,55 @@ export function EntryDetailPage({
             {selectedSensesAll.length > 0 && !expandAllDefs ? (
               <>
                 <div class="small muted">{m.selectedSensesTitle}</div>
-                <ul style="margin: 0; padding-left: 20px">
-                  {selectedSensesAll.map((s, idx) => (
-                    <li key={idx}>{s.text}</li>
-                  ))}
-                </ul>
+                {entry.dict.items
+                  .filter((item) =>
+                    selectedSensesAll.some((s) => s.entryId === item.entryId)
+                  )
+                  .map((item) => {
+                    const itemSenses = selectedSensesAll.filter(
+                      (s) => s.entryId === item.entryId
+                    )
+                    return (
+                      <div
+                        key={item.entryId}
+                        style="padding: 8px 0; border-bottom: 1px solid var(--border)"
+                      >
+                        {renderDictItemHeader(item)}
+                        <ul style="margin: 6px 0 0; padding-left: 20px">
+                          {itemSenses.map((s, idx) => {
+                            const eg = item.examples?.[s.defIndex]
+                            return (
+                              <li key={idx} class="small">
+                                <div>{s.text}</div>
+                                {eg && (
+                                  <div
+                                    class="muted"
+                                    style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
+                                  >
+                                    <div>{eg.yue}</div>
+                                    <div>{eg.eng}</div>
+                                  </div>
+                                )}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </div>
+                    )
+                  })}
+                {(() => {
+                  const orphanSenses = selectedSensesAll.filter(
+                    (s) => !entry.dict!.items.some((it) => it.entryId === s.entryId)
+                  )
+                  if (orphanSenses.length === 0) return null
+                  return (
+                    <ul style="margin: 0; padding-left: 20px">
+                      {orphanSenses.map((s, idx) => (
+                        <li key={idx}>{s.text}</li>
+                      ))}
+                    </ul>
+                  )
+                })()}
                 <div>
                   <button
                     type="button"
@@ -714,58 +795,33 @@ export function EntryDetailPage({
               </>
             ) : (
               <>
-                {entry.dict.items.map((item) => {
-                  const posLabel = formatDictItemPos(item, uiLang)
-                  return (
-                    <div
-                      key={item.entryId}
-                      style="padding: 8px 0; border-bottom: 1px solid var(--border)"
-                    >
-                      <div class="row-between">
-                        <div class="row">
-                          <strong>{item.hw}</strong>
-                          {posLabel && <span class="badge">{posLabel}</span>}
-                          {item.unreviewed && (
-                            <span class="badge badge-warning">{m.badgeUnreviewed}</span>
-                          )}
-                          {item.ipa && (
-                            <span class="small muted">
-                              {isYue ? item.ipa : `/${item.ipa}/`}
-                            </span>
-                          )}
-                        </div>
-                        {!isYue && item.audioUrl && (
-                          <button
-                            type="button"
-                            class="btn btn-sm"
-                            onClick={() => playAudioUrl(item.audioUrl)}
-                          >
-                            {m.pronounce}
-                          </button>
-                        )}
-                      </div>
-                      <ol style="margin: 6px 0 0; padding-left: 20px">
-                        {item.defs.map((d, i) => {
-                          const eg = item.examples?.[i]
-                          return (
-                            <li key={i} class="small">
-                              <div>{d}</div>
-                              {eg && (
-                                <div
-                                  class="muted"
-                                  style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
-                                >
-                                  <div>{eg.yue}</div>
-                                  <div>{eg.eng}</div>
-                                </div>
-                              )}
-                            </li>
-                          )
-                        })}
-                      </ol>
-                    </div>
-                  )
-                })}
+                {entry.dict.items.map((item) => (
+                  <div
+                    key={item.entryId}
+                    style="padding: 8px 0; border-bottom: 1px solid var(--border)"
+                  >
+                    {renderDictItemHeader(item)}
+                    <ol style="margin: 6px 0 0; padding-left: 20px">
+                      {item.defs.map((d, i) => {
+                        const eg = item.examples?.[i]
+                        return (
+                          <li key={i} class="small">
+                            <div>{d}</div>
+                            {eg && (
+                              <div
+                                class="muted"
+                                style="margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border)"
+                              >
+                                <div>{eg.yue}</div>
+                                <div>{eg.eng}</div>
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  </div>
+                ))}
                 {selectedSensesAll.length > 0 && (
                   <div>
                     <button

@@ -1,6 +1,6 @@
 # 语境生词与背词工具 - 产品规格说明书
 
-> **版本说明**：第 0–11 章为 `v1.0.0` 初始基线规格原文，完整保留未作改写；第 12 章为已发布 `v2.0.0` 版本变动，第 13 章为面向多语对照阅读（`web_specs.md`）的 `v2.1.0` 包导出与宿主扩展变动（凡新增或调整之处均以第 12、13 章为准）。
+> **版本说明**：第 0–11 章为 `v1.0.0` 初始基线规格原文，完整保留未作改写；第 12 章为已发布 `v2.0.0` 版本变动，第 13 章为面向多语对照阅读（`web_specs.md`）的 `v2.1.0` 包导出与宿主扩展变动，第 14 章为 `v2.1.1` 单词本生词列表与详情页英语发音补齐变动（凡新增或调整之处均以最新对应版本章节为准）。
 
 ## 0. 概述
 
@@ -1023,3 +1023,40 @@ export function batchUpdateOccurrences(
 
 * **`tests/extensions.test.ts`（Vitest 全覆盖）**：`mergeSettings` 未知字段保留与 `registerSettingsMerger`；`selectOccurrencesByBook`；`StorageExtension` 建表/高版本回退/`extensions` 备份导入清空；`updateOccurrencesByBook` 与 `batchUpdateOccurrences`（单事务递增时间戳、outbox 入队、`entriesSignal` 刷新）；`SyncFileExtension`（`priority` 拉取排序、`serializeForPush` 与 `null` 删远端、`onRemoteDelete`、单词本墓碑清理）；`LookupModal` 省略 `spellingParts` 合并与 `openLookupModal` 兼容。
 * **独立模式回归**：`npm run typecheck`、`npm test`、`npm run build` 全过；独立 PWA 与既有双语/双词典功能零回退。
+
+---
+
+## 14. `v2.1.1` 版本变动规格（单词本生词列表与详情页英语发音补齐）
+
+### 14.1 范围与明确边界
+
+* **音源限制**：英语发音仅使用韦氏词典（Merriam-Webster）条目中已缓存/存储的 `audioUrl`（`DictItem.audioUrl`）；**不启用浏览器 `speechSynthesis` TTS 回退**。无 `audioUrl` 的英文条目（如待补查、查无、未含音频的手动词条）不显示发音按钮。
+* **语种边界**：仅限英语（`getEntryLang(entry) === 'en'`）；粤语（`lang === 'yue'`）条目严禁显示发音按钮，维持第 12 章边界。
+* **详情页发音范围**：仅对单词/词组本身（详情页顶部条目栏及词典信息条目头）提供发音按钮，不对出处卡片中的英文上下文例句做朗读。
+
+### 14.2 音频选择规则与韦氏解析扩展
+
+1. **义项优先音频解析（`core/types.ts` `getEntryAudioUrl`）**：
+   * 由 `src/core/types.ts` 导出并经 `src/core/index.ts`、`src/index.ts` 对外暴露 `getEntryAudioUrl(entry)`：
+     * 对 `null`/`undefined` 或粤语词条返回 `undefined`；
+     * 若条目存在未删除出处且勾选了 `occurrences[].senses`，优先返回与已选 `senses[].entryId` 匹配且带 `audioUrl` 的 `DictItem.audioUrl`（区分多音多义词头）；
+     * 若未勾选义项或匹配项无音频，则回退至 `entry.dict.items` 中首个含 `audioUrl` 的条目；无任何音频则返回 `undefined`。
+2. **韦氏派生词与变体发音提取（`dict/mw.ts` `parseMwResponse`）**：
+   * 解析韦氏响应时补充读取 `uros`（undefined run-ons）与 `vrs`（variants）中的 `prs`（`ipa` / `mw` 与 `sound.audio`）：
+     * 当 `hw` 与查询词不完全一致且 `uros[].ure` 或 `vrs[].va` 去音节标记后精确匹配查询词时，优先选用对应派生/变体的 `prs` 音标与音频；
+     * 若主词头 `hwi.prs` 缺少 `sound.audio`，则继续回退尝试 `vrs[].prs` / `uros[].prs` 中的音频；
+     * 对 `dros` 短语词条，优先提取 `dro.prs` 与 `dro.vrs` 自带音标/音频，缺失时沿用所属主词条音频。
+
+### 14.3 界面交互改动
+
+1. **单词本生词列表（`WordbookPage.tsx`）**：
+   * 在每条生词标题行（词条键与词性徽标右侧）调用 `getEntryAudioUrl(entry)`；当存在 `audioUrl` 时渲染紧凑 `{m.pronounce}` 按钮（`onClick` 调用 `e.stopPropagation()` 阻止触发 `.entry-row` 跳转详情页，再调用 `playAudioUrl(audioUrl)`）。
+2. **条目详情页（`EntryDetailPage.tsx`）**：
+   * 顶部条目音频改用 `getEntryAudioUrl(entry)` 解析；处于修改条目键（`editingKey === true`）状态时仍在右侧保留 `{m.pronounce}` 按钮。
+   * 在「词典信息」区域处于**已勾选义项折叠视图**（`selectedSensesAll.length > 0 && !expandAllDefs`）时，不再仅展示纯义项文本列表，而是按归属的 `DictItem` 分组展示词头、词性徽标、未覆核徽标、音标与该项对应的 `{m.pronounce}` 按钮（若存在与现有 `dict.items` 不匹配的残留 `senses`，仍以列表兜底显示文本），并保留「展开全部释义」按钮。
+3. **版本显示与包版本**：`package.json`、`package-lock.json` 与 `SettingsPage.tsx`（`APP_VERSION`）同步更新为 `2.1.1`。
+
+### 14.4 `v2.1.1` 验收标准
+
+* **`tests/mw.test.ts`**：覆盖 `getEntryAudioUrl`（无义项回退首条、按未删除 `occurrences[].senses` 优先匹配、匹配项无音频回退、粤语及无音频词条返回 `undefined`）与 `parseMwResponse` `uros`/`vrs` 音频提取。
+* **构建与回归**：`npm run typecheck`、`npm test`、`npm run build` 全部通过；既有多语对照阅读（`v2.1.0`）扩展口与独立 PWA 功能零回归。

@@ -74,8 +74,21 @@ interface MwPrs {
   sound?: { audio?: string }
 }
 
+interface MwVr {
+  va?: string
+  prs?: MwPrs[]
+}
+
+interface MwUro {
+  ure?: string
+  fl?: string
+  prs?: MwPrs[]
+}
+
 interface MwDro {
   drp?: string
+  prs?: MwPrs[]
+  vrs?: MwVr[]
   def?: { sseq?: unknown[][][] }[]
 }
 
@@ -93,11 +106,20 @@ interface MwRawEntry {
     hw?: string
     prs?: MwPrs[]
   }
+  vrs?: MwVr[]
+  uros?: MwUro[]
   fl?: string
   shortdef?: string[]
   def?: { sseq?: unknown[][][] }[]
   dros?: MwDro[]
   cxs?: MwCx[]
+}
+
+function pickIpaAndAudio(prsList?: MwPrs[]): { ipa?: string; audio?: string } {
+  const prs = prsList ?? []
+  const ipa = prs.find((p) => p.ipa)?.ipa ?? prs.find((p) => p.mw)?.mw
+  const audio = prs.find((p) => p.sound?.audio)?.sound?.audio
+  return { ipa, audio }
 }
 
 /**
@@ -206,9 +228,32 @@ export function parseMwResponse(
     const entryId = rawEntry.meta?.id ?? `entry-${idx}`
     const hw = stripSyllableMarkers(rawEntry.hwi?.hw ?? entryId.split(':')[0])
     const fl = rawEntry.fl ?? ''
-    const prs = rawEntry.hwi?.prs ?? []
-    const ipa = prs.find((p) => p.ipa)?.ipa ?? prs.find((p) => p.mw)?.mw
-    const audio = prs.find((p) => p.sound?.audio)?.sound?.audio
+    const basePrs = pickIpaAndAudio(rawEntry.hwi?.prs)
+    let matchedSubPrs: { ipa?: string; audio?: string } | undefined
+    if (hw.toLowerCase() !== normalizedQuery) {
+      const matchedUro = rawEntry.uros?.find(
+        (u) => stripSyllableMarkers(u.ure ?? '').toLowerCase() === normalizedQuery
+      )
+      if (matchedUro?.prs?.length) {
+        matchedSubPrs = pickIpaAndAudio(matchedUro.prs)
+      } else {
+        const matchedVr = rawEntry.vrs?.find(
+          (v) => stripSyllableMarkers(v.va ?? '').toLowerCase() === normalizedQuery
+        )
+        if (matchedVr?.prs?.length) {
+          matchedSubPrs = pickIpaAndAudio(matchedVr.prs)
+        }
+      }
+    }
+    const fallbackSubAudio =
+      rawEntry.vrs
+        ?.map((v) => pickIpaAndAudio(v.prs).audio)
+        .find((a) => Boolean(a)) ??
+      rawEntry.uros
+        ?.map((u) => pickIpaAndAudio(u.prs).audio)
+        .find((a) => Boolean(a))
+    const ipa = matchedSubPrs?.ipa ?? basePrs.ipa
+    const audio = matchedSubPrs?.audio ?? basePrs.audio ?? fallbackSubAudio
     const audioUrl = audio ? buildMwAudioUrl(audio) : undefined
     let defs = Array.isArray(rawEntry.shortdef)
       ? rawEntry.shortdef.map((d) => cleanMwMarkup(d)).filter(Boolean)
@@ -249,12 +294,20 @@ export function parseMwResponse(
         const droDefs = extractDefsFromSseq(dro.def)
         if (droDefs.length === 0) return
 
+        const droPrs = pickIpaAndAudio(dro.prs)
+        const droVrPrs = dro.vrs
+          ?.map((v) => pickIpaAndAudio(v.prs))
+          .find((p) => Boolean(p.audio) || Boolean(p.ipa))
+        const droIpa = droPrs.ipa ?? droVrPrs?.ipa ?? ipa
+        const droAudio = droPrs.audio ?? droVrPrs?.audio
+        const droAudioUrl = droAudio ? buildMwAudioUrl(droAudio) : audioUrl
+
         const droItem: DictItem = {
           entryId: `${entryId}:dro:${dIdx}`,
           hw: phrase,
           fl: fl ? `${fl} 短语` : 'phrase',
-          ipa,
-          audioUrl,
+          ipa: droIpa,
+          audioUrl: droAudioUrl,
           defs: droDefs
         }
 

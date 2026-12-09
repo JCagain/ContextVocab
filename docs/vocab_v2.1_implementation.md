@@ -46,3 +46,33 @@
 
 - **v2.1.0 实现提交**：`1915f5c7024a2de23765d12f4572d107b5d56de1`。
 - **版本标签**：`v2.1.0`。
+
+---
+
+## v2.1.1 增量实施与验收记录
+
+对应增量计划见 `docs/vocab_v2.1_plan.md` 末尾「v2.1.1 增量计划」，规格基线见 `docs/vocab_specs.md` 第 14 章。基线提交为 `0c386a8`（`v2.1.0`）。
+
+### 1. 需求确认决策
+
+- **发音音源**：仅使用韦氏词典 `audioUrl`（有音频才显示发音按钮，不启用浏览器 `speechSynthesis` TTS 回退）。
+- **详情页范围**：仅英语单词/词组本身（条目顶部与词典义项），不对出处上下文句子朗读。
+- **语种边界**：仅英语词条显示发音，粤语词条与无音频条目不显示。
+
+### 2. 核心实现摘要
+
+1. **`src/core/types.ts`**：新增并导出 `getEntryAudioUrl(entry)`（自动经 `src/core/index.ts` 与 `src/index.ts` 导出），排除粤语词条，优先匹配未删除出处中已选 `senses[].entryId` 对应的 `DictItem.audioUrl`，未命中则回退首个可用 `audioUrl`。
+2. **`src/dict/mw.ts`**：在 `parseMwResponse` 中补充解析韦氏 `uros` / `vrs` / `dros` 的 `prs` 音标与 `sound.audio`，精确匹配派生词/变体或补齐缺失音频，保持既有条目排序与释义结构不变。
+3. **`src/ui/pages/WordbookPage.tsx`**：在英语生词列表行标题区渲染 `{m.pronounce}` 按钮（`e.stopPropagation()` 避免误触进入详情页），调用 `playAudioUrl(audioUrl)`。
+4. **`src/ui/pages/EntryDetailPage.tsx`**：顶部音频改用 `getEntryAudioUrl(entry)`（在修改条目键编辑态也保留右侧发音按钮）；提取共享的 `renderDictItemHeader` 渲染词典头，使「已勾选义项折叠视图」与「全部释义视图」均能直接展示词头、词性、音标与对应 `{m.pronounce}` 按钮（并保留 `orphanSenses` 文本兜底）。
+5. **版本更新**：`package.json`、`package-lock.json` 与 `src/ui/pages/SettingsPage.tsx`（`APP_VERSION`）同步升至 `2.1.1`。
+
+### 3. 本地验证结果
+
+在 `d:\Dev\ContextVocab` 依次执行以下命令，全部退出码为 `0`：
+
+- `npm.cmd run typecheck`（`tsc --noEmit`）：退出码 `0`。
+- `npm.cmd test`（`vitest run`）：退出码 `0`，**9 个测试文件、57 项测试用例全部通过**：
+  - `tests/mw.test.ts`：13/13 通过（含新增 `getEntryAudioUrl` 4 项及 `parseMwResponse` `uros`/`vrs` 音频提取 2 项）
+  - 其余 8 个测试文件（`github` 6、`tokenize` 5、`review` 8、`merge` 7、`csv` 3、`external-source` 1、`extensions` 10、`wordshk` 4）全部保持通过。
+- `npm.cmd run build`（`tsc --noEmit && vite build`）：退出码 `0`，生成 `dist/index.html`、`dist/manifest.webmanifest`、`dist/sw.js`（PWA precache 13 entries）。

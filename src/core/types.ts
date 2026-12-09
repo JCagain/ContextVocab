@@ -232,6 +232,34 @@ export function getEntryLang(entry?: Pick<Entry, 'lang'> | null): TargetLang {
   return entry?.lang === 'yue' ? 'yue' : 'en'
 }
 
+export function getEntryAudioUrl(
+  entry?:
+    | (Pick<Entry, 'lang' | 'dict'> & {
+        occurrences?: Pick<Occurrence, 'deleted' | 'senses'>[]
+      })
+    | null
+): string | undefined {
+  if (!entry || getEntryLang(entry) === 'yue') return undefined
+  const items = entry.dict?.items
+  if (!items || items.length === 0) return undefined
+  if (entry.occurrences) {
+    const selectedEntryIds = new Set<string>()
+    for (const occ of entry.occurrences) {
+      if (occ.deleted || !occ.senses) continue
+      for (const s of occ.senses) {
+        selectedEntryIds.add(s.entryId)
+      }
+    }
+    if (selectedEntryIds.size > 0) {
+      const matchedAudio = items.find(
+        (item) => selectedEntryIds.has(item.entryId) && Boolean(item.audioUrl)
+      )?.audioUrl
+      if (matchedAudio) return matchedAudio
+    }
+  }
+  return items.find((item) => Boolean(item.audioUrl))?.audioUrl
+}
+
 export function createDefaultSettings(now = 0): SyncedSettings {
   return {
     mwKey: '',

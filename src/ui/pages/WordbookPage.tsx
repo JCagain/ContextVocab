@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
 import {
+  getEntryAudioUrl,
   getEntryLang,
   getWordbookLang,
   type Entry,
@@ -16,6 +17,7 @@ import { navigate } from '../router'
 import {
   downloadTextFile,
   entriesSignal,
+  playAudioUrl,
   refreshAppState,
   showToast,
   wordbooksSignal
@@ -325,6 +327,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
             )
             const wbName = wbNameMap.get(entry.wordbookId) ?? ''
             const isYue = getEntryLang(entry) === 'yue'
+            const audioUrl = getEntryAudioUrl(entry)
             const stageText = isYue
               ? entry.card.stage === 'spelling'
                 ? m.stageYue2
@@ -343,6 +346,19 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
                   <div class="row" style="gap: 6px; margin-bottom: 3px">
                     <strong>{entry.key}</strong>
                     {fl && <span class="badge">{fl}</span>}
+                    {audioUrl && (
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        style="padding: 2px 8px; font-size: 0.78rem"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          playAudioUrl(audioUrl)
+                        }}
+                      >
+                        {m.pronounce}
+                      </button>
+                    )}
                     {entry.status === 'pending' && (
                       <span class="badge badge-warning">{m.statusPending}</span>
                     )}

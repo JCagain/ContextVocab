@@ -45,6 +45,8 @@ vi.mock('../src/storage/repo', () => ({
   })
 }))
 
+import { createInitialCardState } from '../src/core/review'
+import { getEntryAudioUrl, type Entry } from '../src/core/types'
 import { lookupMerriamWebster, parseMwResponse } from '../src/dict/mw'
 
 const SAMPLE_COLLEGIATE_ENTRY = [
@@ -102,6 +104,200 @@ describe('parseMwResponse for Collegiate & Learner entries', () => {
     expect(parsed.kind).toBe('ok')
     if (parsed.kind !== 'ok') return
     expect(parsed.dict.items[0].defs).toEqual(['archaic past tense of speak'])
+  })
+
+  it('extracts derived uros audio and ipa when querying an undefined run-on', () => {
+    const raw = [
+      {
+        meta: { id: 'happy', stems: ['happy', 'happily'] },
+        hwi: {
+          hw: 'hap*py',
+          prs: [{ ipa: 'ˈhæpi', sound: { audio: 'happy001' } }]
+        },
+        fl: 'adjective',
+        shortdef: ['feeling pleasure'],
+        uros: [
+          {
+            ure: 'hap*pi*ly',
+            fl: 'adverb',
+            prs: [{ ipa: 'ˈhæpəli', sound: { audio: 'happil01' } }]
+          }
+        ]
+      }
+    ]
+    const parsed = parseMwResponse('happily', raw, 1000, 'mw-learners')
+    expect(parsed.kind).toBe('ok')
+    if (parsed.kind !== 'ok') return
+    expect(parsed.dict.items[0].ipa).toBe('ˈhæpəli')
+    expect(parsed.dict.items[0].audioUrl).toBe(
+      'https://media.merriam-webster.com/audio/prons/en/us/mp3/h/happil01.mp3'
+    )
+  })
+
+  it('falls back to vrs audio when hwi.prs lacks sound.audio', () => {
+    const raw = [
+      {
+        meta: { id: 'color', stems: ['color', 'colour'] },
+        hwi: {
+          hw: 'col*or',
+          prs: [{ ipa: 'ˈkʌlɚ' }]
+        },
+        vrs: [
+          {
+            va: 'colour',
+            prs: [{ sound: { audio: 'color001' } }]
+          }
+        ],
+        fl: 'noun',
+        shortdef: ['a quality such as red or blue']
+      }
+    ]
+    const parsed = parseMwResponse('color', raw, 1000, 'mw-learners')
+    expect(parsed.kind).toBe('ok')
+    if (parsed.kind !== 'ok') return
+    expect(parsed.dict.items[0].ipa).toBe('ˈkʌlɚ')
+    expect(parsed.dict.items[0].audioUrl).toBe(
+      'https://media.merriam-webster.com/audio/prons/en/us/mp3/c/color001.mp3'
+    )
+  })
+})
+
+describe('getEntryAudioUrl', () => {
+  const makeEntry = (overrides: Partial<Entry> = {}): Entry => ({
+    id: 'entry-1',
+    wordbookId: 'wb-1',
+    key: 'record',
+    status: 'ok',
+    query: 'record',
+    metaUpdatedAt: 1000,
+    occurrences: [],
+    card: createInitialCardState(1000),
+    createdAt: 1000,
+    dict: {
+      source: 'mw-learners',
+      fetchedAt: 1000,
+      headword: 'record',
+      items: [
+        {
+          entryId: 'record:1',
+          hw: 'record',
+          fl: 'noun',
+          audioUrl: 'https://example.com/record-noun.mp3',
+          defs: ['a written account']
+        },
+        {
+          entryId: 'record:2',
+          hw: 'record',
+          fl: 'verb',
+          audioUrl: 'https://example.com/record-verb.mp3',
+          defs: ['to write down']
+        }
+      ]
+    },
+    ...overrides
+  })
+
+  it('returns the first available audioUrl when no senses are selected', () => {
+    const entry = makeEntry()
+    expect(getEntryAudioUrl(entry)).toBe('https://example.com/record-noun.mp3')
+  })
+
+  it('prefers the audioUrl of the DictItem matched by active occurrence senses and ignores deleted occurrences', () => {
+    const entry = makeEntry({
+      occurrences: [
+        {
+          id: 'occ-deleted',
+          context: 'Break the record.',
+          ranges: [[10, 16]],
+          surface: ['record'],
+          spellingParts: ['record'],
+          source: { kind: 'manual' },
+          senses: [{ entryId: 'record:1', defIndex: 0, text: 'a written account' }],
+          note: '',
+          createdAt: 1000,
+          updatedAt: 1000,
+          deleted: true,
+          deletedAt: 1100
+        },
+        {
+          id: 'occ-active',
+          context: 'We will record the talk.',
+          ranges: [[8, 14]],
+          surface: ['record'],
+          spellingParts: ['record'],
+          source: { kind: 'manual' },
+          senses: [{ entryId: 'record:2', defIndex: 0, text: 'to write down' }],
+          note: '',
+          createdAt: 1000,
+          updatedAt: 1000
+        }
+      ]
+    })
+    expect(getEntryAudioUrl(entry)).toBe('https://example.com/record-verb.mp3')
+  })
+
+  it('falls back to first available audioUrl when the sense-matched DictItem has no audioUrl', () => {
+    const entry = makeEntry({
+      dict: {
+        source: 'mw-learners',
+        fetchedAt: 1000,
+        headword: 'record',
+        items: [
+          {
+            entryId: 'record:1',
+            hw: 'record',
+            fl: 'noun',
+            audioUrl: 'https://example.com/record-noun.mp3',
+            defs: ['a written account']
+          },
+          {
+            entryId: 'record:2',
+            hw: 'record',
+            fl: 'verb',
+            defs: ['to write down']
+          }
+        ]
+      },
+      occurrences: [
+        {
+          id: 'occ-active',
+          context: 'We will record the talk.',
+          ranges: [[8, 14]],
+          surface: ['record'],
+          spellingParts: ['record'],
+          source: { kind: 'manual' },
+          senses: [{ entryId: 'record:2', defIndex: 0, text: 'to write down' }],
+          note: '',
+          createdAt: 1000,
+          updatedAt: 1000
+        }
+      ]
+    })
+    expect(getEntryAudioUrl(entry)).toBe('https://example.com/record-noun.mp3')
+  })
+
+  it('returns undefined for Cantonese entries or English entries without audioUrl', () => {
+    expect(getEntryAudioUrl(makeEntry({ lang: 'yue' }))).toBeUndefined()
+    expect(
+      getEntryAudioUrl(
+        makeEntry({
+          status: 'pending',
+          dict: undefined
+        })
+      )
+    ).toBeUndefined()
+    expect(
+      getEntryAudioUrl(
+        makeEntry({
+          dict: {
+            source: 'manual',
+            fetchedAt: 1000,
+            headword: 'custom',
+            items: [{ entryId: 'manual-1', hw: 'custom', fl: 'noun', defs: ['manual def'] }]
+          }
+        })
+      )
+    ).toBeUndefined()
   })
 })
 

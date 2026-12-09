@@ -25,3 +25,25 @@
 2. **零新增第三方依赖**：沿用既有 `package.json` 依赖，Vitest 单元测试在 Node 环境下使用内存 `idb` 与 `fetch` Mock 验证。
 3. **PWA 隔离边界**：`virtual:pwa-register` 仅留在独立版入口 `src/main.tsx`，不得进入 `src/index.ts` 导出链路。
 4. **独立版零回退**：所有扩展配置均带安全默认值；未注入任何扩展配置时，独立 PWA 的双语（英文/粤语）、双词典、FSRS 复习与 GitHub 同步行为保持不变。
+
+---
+
+## v2.1.1 增量计划（单词本生词列表与详情页英语发音）
+
+基线版本为 `v2.1.0`（提交 `0c386a8`，标签 `v2.1.0`）。依据已确认为准的用户需求与 `docs/vocab_specs.md` 第 14 章实施（历史 `v2.1.0` 计划保持原样）。
+
+### 用户确认边界
+
+1. **音源**：仅使用韦氏词典 `audioUrl`（不启用浏览器 `speechSynthesis` TTS 回退；无音频、待补查、查无及粤语词条均不显示发音按钮）。
+2. **详情页范围**：仅支持英语单词/词组本身（条目顶部与词典义项），不对出处上下文句子朗读。
+
+### 增量交付清单
+
+| 步骤 | 交付内容 | 对应文件 / 入口 | 规格依据 |
+| --- | --- | --- | --- |
+| 1 | 导出义项优先英语音频解析函数 `getEntryAudioUrl` | `src/core/types.ts` | §14.2 |
+| 2 | 补全韦氏 `uros` / `vrs` / `dros` 音标与音频提取 | `src/dict/mw.ts` | §14.2 |
+| 3 | 生词列表行添加防冒泡英语发音按钮 | `src/ui/pages/WordbookPage.tsx` | §14.3 |
+| 4 | 详情页顶部（含编辑态）与勾选义项折叠视图展示词典头及发音按钮 | `src/ui/pages/EntryDetailPage.tsx` | §14.3 |
+| 5 | 升级包与应用版本号至 `2.1.1` | `package.json`、`package-lock.json`、`src/ui/pages/SettingsPage.tsx` | §14.3 |
+| 6 | 补充 `getEntryAudioUrl` 与 `uros`/`vrs` 单测并追加文档 | `tests/mw.test.ts`、`docs/vocab_specs.md`、`docs/vocab_v2.1_*.md` | §14.4 |
