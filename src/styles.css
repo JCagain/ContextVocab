@@ -1,6 +1,7 @@
 :root {
   --font-size: 18px;
   --container-max-width: 800px;
+  --reader-line-height: 1.7;
 
   --bg: #f8fafc;
   --surface: #ffffff;

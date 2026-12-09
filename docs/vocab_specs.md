@@ -1,5 +1,7 @@
 # 语境生词与背词工具 - 产品规格说明书
 
+> **版本说明**：第 0–11 章为 `v1.0.0` 初始基线规格原文，完整保留未作改写；第 12 章为已发布 `v2.0.0` 版本变动，第 13 章为面向多语对照阅读（`web_specs.md`）的 `v2.1.0` 包导出与宿主扩展变动（凡新增或调整之处均以第 12、13 章为准）。
+
 ## 0. 概述
 
 ### 0.1 一句话
@@ -648,3 +650,376 @@ interface DictData {
 7. GitHub 同步（Git Data API 批量提交 + 空仓库初始化）与手动备份导入导出。
 
 8. PWA、移动端底部抽屉细节打磨，按 10.2 端到端走查。
+
+---
+
+## 12. v2.0.0 版本变动（已发布基线增量）
+
+本节记录 `v2.0.0`（对应提交 `c6cb97e` / Tag `v2.0.0`）相对于上述第 0–11 章 `v1.0.0` 基线规格的**实际已实现变更**。凡与前文冲突之处（如仅限英文、仅中文 UI、单词典源、仅 `mvKey` 计数等），以本节与第 13 章为准。
+
+### 12.1 词种扩展：英语（`en`）+ 粤语（`yue`，Words.hk 离线粤典）
+
+1. **单词本与条目严格单语种隔离**：
+   * `TargetLang = 'en' | 'yue'`。`WordbookMeta.lang` 与 `Entry.lang` 缺省按 `'en'` 处理（通过 `getWordbookLang` / `getEntryLang` 兼容 v1.0 旧数据）。
+   * 每个单词本创建时选定语种，不允许跨语种保存、合并或移动条目（`saveEntry` 与 `moveEntryToWordbook` 均做硬校验）。
+   * **单词本卡片（`HomePage`）**：展示语种徽标（`EN` / `粵`），支持新建英文或粤语单词本；`SyncedSettings` 分别记住 `lastWordbookId`（英文）与 `lastYueWordbookId`（粤语）。
+2. **离线分片版 Words.hk（粵典）**：
+   * 由构建脚本 `scripts/build-wordshk.mjs`（构建期使用 `opencc-js` 生成简繁映射表 `s2t`）将 `wordpos` / `all` CSV 解析输出至 `public/dict/`：
+     * `wordshk-index.json`（`maxWordLen`、`s2t: [simpStr, tradStr]`、词头映射 `hw`）
+     * `wordshk-jp.json`（粤拼反查索引）
+     * `shards/00.json .. 31.json`（按条目 ID 低 5 位模 32 分片）
+   * 支持粤字原词查询、简体自动转繁体查询、带声调/无声调粤拼（如 `sik6` / `sik`）反查，以及前缀/子串建议；返回粤拼（复用 `DictItem.ipa`）、词性与标签中英映射（`src/core/wordshkTags.ts`）、`unreviewed` 徽标与粤英双语例句 `examples?: ({ yue: string; eng: string } | null)[]`。
+   * PWA（`vite.config.ts`）通过 `globIgnores: ['**/dict/**']` 不预缓存 `dict/`，对 `dict/*.json` 采用运行时 `CacheFirst` 策略（`wordshk-dict-v2`，`maxEntries: 64`）。设置页「关于」卡片附带 Words.hk Open Data License 1.0 鸣谢声明。
+3. **粤语上下文切分与查词（`src/core/tokenize.ts`）**：
+   * 新增 `detectContextLang(text)`（含 `\p{Script=Han}` 汉字即判定 `'yue'`，否则 `'en'`）与 `tokenizeCantoneseContext(context, mode = 'word', matcher?)`。
+   * 支持正向最大匹配词典分词（`'word'`）与单字模式（`'char'`），内嵌英文单词整词切分，完整保留代理对与 UTF-16 字符偏移；点选后同样通过 `buildSpellingPartsFromRanges` 聚合连续/不连续片段。
+4. **粤语两阶段复习（无发音、无拼写输入）**：
+   * Stage 1（`stage = 'recognition'`，一阶认读）：正面仅显示粤字词头（无发音按钮），「认识 / 提示 / 忘记」。
+   * Stage 2（`stage = 'spelling'` 标记复用，UI 为二阶认读）：正面展示粤字词头 + 粤拼（`jyutping`），**不设拼写输入框、无 TTS/音频**，操作按钮仍为「认识 / 提示 / 忘记」，阶段升降级与 FSRS 调度规则与英文共用。
+
+### 12.2 英文第二词典源：可选 Merriam-Webster's Collegiate Dictionary
+
+* `MwDictSource = 'mw-learners' | 'mw-collegiate'`；`DictSource = MwDictSource | 'wordshk' | 'manual'`。
+* `SyncedSettings` 新增 `mwCollegiateKey?: string` 与 `mwCollegiateKeyUpdatedAt?: number`（按各自时间戳独立 LWW 合并）；`dictCache` 对 Collegiate 查询词加 `mw-collegiate:` 前缀隔离缓存。
+* `UsageRecord` 新增 `collegiateDevices?: Record<string, number>`，与 Learner's 各自独立计算每日 `900` 警告与 `1000` 硬上限；`DeviceLocal` 分别记录 `mwQuotaBlockedDate` 与 `mwCollegiateQuotaBlockedDate`，收到服务端 `429` 或报文额度错误后当日不再发请求。
+* 查词弹窗与条目详情重查在同时填写双密钥时支持在 Learner's 与 Collegiate 之间切换查询。
+
+### 12.3 中 / 英双语 UI 切换（`src/i18n/`）
+
+* `UiLang = 'zh' | 'en'`，`SyncedSettings` 新增 `uiLang?: UiLang` 与 `uiLangUpdatedAt?: number`（独立 LWW 合并）。
+* 首次未配置时依据 `navigator.language` 自动选择 `'zh'` 或 `'en'`；设置页「外观」中可实时切换界面语言，联动更新 `document.documentElement.lang` 与全部页面/组件/错误提示文案（`zh.ts` / `en.ts`）。
+
+### 12.4 安全与同步稳定性修复（`v1.x` 验收加固）
+
+* **强制私有仓库校验**：设置页「测试连接 / 保存配置」及每次同步前读取 `GET /repos/{owner}/{repo}` 并校验 `private === true`，拒绝公开仓库作为同步目标仓库。
+* **按记录 ID 精确确认 Outbox**：同一文件在推送期间被再次修改会写入新 ID，`pushPaths` 仅清除发送前捕获的 `outboxIdsToClear`，防止推送途中的本地修改被误清。
+* **同轮到期复习卡严格按 `due` 回插**：`ReviewPage` 按真实时间戳比较 `card.fsrs.due <= now` 决定重学步长卡片何时重入队列。
+
+---
+
+## 13. v2.1.0 版本变动（面向对照阅读的包导出与宿主扩展规格）
+
+本节定义 `context-vocab@2.1.0` 为支持外部宿主应用（如 `docs/web_specs.md` 的多语对照阅读工具 `multialign`）以**方案 A（主壳层引入 `context-vocab`）**集成而新增或调整的全部导出入口、扩展机制、数据模型字段与 UI 插槽契约。独立版 `src/main.tsx` 与全部现有 PWA 行为保持 100% 兼容。
+
+### 13.1 包导出入口与共享 `:root` CSS 变量规范
+
+1. **`package.json` 导出声明**（供 Monorepo / Git Submodule / 本地包直接引用）：
+   ```json
+   {
+     "exports": {
+       ".": "./src/index.ts",
+       "./core": "./src/core/index.ts",
+       "./styles.css": "./src/styles.css"
+     }
+   }
+   ```
+2. **新增 `:root` CSS 变量 `--reader-line-height`（无暗色模式）**：
+   * `src/styles.css` 在 `:root` 中新增 `--reader-line-height: 1.7`（独立版 `html` 自身行距仍维持 `1.6`；宿主阅读器正文容器消费 `var(--reader-line-height, 1.7)`）。
+   * `applyAppearanceVars(settings)` 自动同步写入 `--font-size`、`--container-max-width` 与 `--reader-line-height`（读取 `settings.appearance.lineHeight ?? settings.lineHeight ?? DEFAULT_LINE_HEIGHT`）。
+3. **跨站点粤典分片共享**：`src/dict/wordshk.ts` 新增 `setWordshkDictBaseUrl(url: string | null)`，允许宿主在不复制 12MB+ 分片文件的情况下复用同源已部署路径（如 `/ContextVocab/dict/`）。
+
+### 13.2 数据模型、存储、同步与 UI 增量变更
+
+#### 13.2.1 `SyncedSettings`、`ExportBundle` 与常量增量（`src/core/types.ts`）
+
+```ts
+export const DEFAULT_LINE_HEIGHT = 1.7
+export const MIN_LINE_HEIGHT = 1.0
+export const MAX_LINE_HEIGHT = 2.0
+
+// SyncedSettings 新增以下字段（向后兼容 v1/v2）：
+// appearance: { fontSize: number; maxWidth?: number; lineHeight?: number; updatedAt: number }
+// bookPrefs?: Record<string, unknown>
+// lineHeight?: number // 兼容保留顶层可选字段（推荐存入 appearance.lineHeight 跟随 appearance.updatedAt 合并）
+// [key: string]: unknown
+
+// ExportBundle 新增：
+// extensions?: Record<string, Record<string, unknown>>
+```
+
+#### 13.2.2 IndexedDB 命名隔离、动态升版与高版本回退（`src/storage/db.ts`）
+
+1. 新增 `configureDatabase({ name })`：允许宿主在首次 `getDB()` 前指定独立数据库名（如对照阅读工具使用 `'multialign-vocab'`），避免同一 GitHub Pages 域名下两个应用对同一个 DB 做 `versionchange` 升级阻塞，也防止各自 `local/device` 中的 GitHub 仓库配置互相覆写；两应用是否互通数据完全由设置页配置的 GitHub 私有仓库决定。
+2. `registerStorageExtension(ext)`：在升级回调中自动创建内置 7 个仓库及所有扩展的 `stores`（含 `indexes`）与 `ext.upgrade(...)`，目标版本号取 `Math.max(DB_VERSION, ...extensions.map(e => e.version ?? 2))`。
+3. **`VersionError` 高版本兼容回退**：若因为同源其他应用曾经升级过同一数据库名导致 `openDB(dbName, targetVersion)` 抛出 `VersionError`，自动捕获并以不传版本号的 `openDB(dbName)` 重试打开，确保独立版打开高版本共享库时不崩溃。
+4. **备份导出/导入/清空联动（`src/storage/repo.ts`）**：
+   * `exportAllDataBundle()` 写入 `bundle.extensions[ext.id] = await ext.onExport(db)`；
+   * `importDataBundle(bundle)` 依次调用 `ext.onImport?.(bundle.extensions?.[ext.id], bundle, db)` 并将其返回的 `outboxPaths` 并入 `enqueueOutbox`；
+   * `clearAllLocalData()` 清空内置 7 表后调用 `ext.onClear(db)`（未提供时默认清空该扩展 `stores` 中声明的所有对象仓库）。
+
+#### 13.2.3 同步扩展、拉取排序、单词本墓碑清理与远端删除（`src/sync/engine.ts`）
+
+1. **拉取排序（`priority`）**：`pullChangedFiles` 将待拉取路径按优先级排序执行（`wordbooks/index.json` 为 `10`，其余内置路径为 `15`，扩展路径取 `ext.priority ?? 100`），确保索引墓碑永远先于详情文件合并。
+2. **单词本墓碑联动清理本地词条**：拉取并合并 `wordbooks/index.json` 后，对所有生效的已删单词本（`wb.deleted === true`），同时将本机 `entries` 中对应 `wordbookId` 尚未删除的词条补标 `deleted: true, deletedAt`，防止跨端删本后旧词条继续在宿主（阅读器）中下划线回显或参与统计。
+3. **远端删除文件检测**：拉取远端 `tree.blobShas` 后，扫描 `Object.keys(local.syncedShas)` 中满足 `isManagedPath(path) && !(path in tree.blobShas)` 的路径：
+   * 内置 `wordbooks/<id>.json`：若对应单词本已墓碑化则清理本地未删词条；
+   * 扩展路径：调用 `ext.onRemoteDelete?.(path, now)`；
+   * 最终移除 `delete current.syncedShas[path]` 并触发 `notifyDataChanged()`。
+4. **推送与空仓库初始化**：空仓库初始化 `allPaths` 合并各扩展 `getInitialPaths?.()`；`serializeForPush` 返回 `{ content: null }` 且远端存在文件时向 Git tree 提交 `sha: null` 执行远端删除，返回 `undefined` 或 `{ content: undefined }` 时跳过。
+
+#### 13.2.4 `mergeSettings` 未知字段保留与自定义合并链（`src/core/merge.ts`）
+
+* `mergeSettings(local, remote)` 先保留双方所有非内置已知字段：存在同名 `<key>UpdatedAt` 数值按其 LWW；否则双方皆为含数值 `.updatedAt` 的对象按 `.updatedAt` LWW；否则按 `prefsUpdatedAt` LWW。
+* 再依次执行 `registerSettingsMerger(merger)` 注册的全部自定义合并器（如 `multialign` 对 `bookPrefs` 按每个 `bookId` 的 `BookPrefs.updatedAt` 合并）。
+* `SettingsPage` 保存字号与最大宽时必须展开保留 `{ ...current.appearance, fontSize, maxWidth, updatedAt }`，不可覆盖 `appearance.lineHeight`。
+
+#### 13.2.5 页面与弹窗嵌入式适配（`src/ui/` & `src/i18n/`）
+
+* **路由接管与启动流抽取**：`src/ui/router.ts` 增加 `setCustomNavigate`；`src/ui/bootstrap.ts` 抽取 `bootstrapVocab(options?)`；`src/main.tsx` 简化为调用 `bootstrapVocab()` 与 `render(<App />)`。
+* **状态刷新事件**：`src/ui/state.ts` 新增 `onAppStateRefresh(fn)`，每次 `refreshAppState()` 执行（启动、远端同步合并、导入备份、清空数据）后触发全部已注册回调。
+* **`VocabUIConfig` 全局/页面配置**：
+  * `lockUiLang?: UiLang`：锁定运行时 UI 语言（不覆盖仓库内已有 `settings.uiLang`），锁定后隐藏 `SettingsPage` 界面语言下拉框。
+  * `supportedTargetLangs?: TargetLang[]`（默认 `['en', 'yue']`）：仅传 `['en']` 时，`HomePage` 新建单词本隐藏语种选择并固定 `'en'`；若本地也无粤语词条，自动隐藏 `SettingsPage` 粤典声明（同步层与复习页对已存在云端的粤语单词本仍无损兼容）。
+  * `emptyWelcomeAction`：允许宿主自定义 0 词条时的首页引导卡片文案与跳转动作。
+  * `renderExtraAppearance` / `renderExtraSettings`：在 `SettingsPage`「外观」卡片末尾与「数据」卡片前后注入宿主设置控件（如阅读行距滑块）。
+  * `renderExtraRefs`、`onJumpToSource`、`getJumpToSourceState`：在 `EntryDetailPage` 和 `ReviewPage` 背面（当前出处卡片 + 展开的「全部出处」列表）对 `occ.source.kind === 'external'` 渲染由独立 `<ExtraRefsHost />` 隔离 hooks 边界的多版本对照句折叠区与带禁用态/原因的「跳转原文 / Jump to Source」按钮（i18n 新增 `jumpToSourceBtn`）。
+* **`LookupModal` & `LookupModalHost`**：
+  * `openLookupModal` 与 `<LookupModal>` 均支持 `source`、`renderSlot`（传入 `{ translation, setTranslation, source, setSource }`，位于拼写分段/条目键区之后、笔记输入框之前），省略 `lang` 时按 `detectContextLang` 自动识别、省略 `spellingParts` 时按 `buildSpellingPartsFromRanges` 自动合并连续词组、省略 `query` 时由 `surface` 生成；统一 `onSaved?: (result: LookupSaveResult) => void` 回调签名；增加草稿防重置锁（同一选区开窗期间父组件普通重渲染不重置草稿）。
+
+---
+
+### 13.3 锁定的 TypeScript 接口契约（由 `src/index.ts` 与 `src/core/index.ts` 导出）
+
+#### 13.3.1 启动、数据库命名、路由、词典路径与状态订阅
+
+```ts
+export interface VocabEmptyWelcomeAction {
+  title?: string
+  description?: string
+  buttonLabel: string
+  onClick: () => void
+}
+
+export interface JumpToSourceState {
+  disabled?: boolean
+  reason?: string
+}
+
+export interface VocabUIConfig {
+  lockUiLang?: UiLang
+  supportedTargetLangs?: TargetLang[] // 默认 ['en', 'yue']
+  emptyWelcomeAction?: VocabEmptyWelcomeAction
+  renderExtraRefs?: (occurrence: Occurrence) => ComponentChildren
+  onJumpToSource?: (occurrence: Occurrence) => void
+  getJumpToSourceState?: (occurrence: Occurrence) => JumpToSourceState | null
+  renderExtraAppearance?: () => ComponentChildren
+  renderExtraSettings?: () => ComponentChildren
+}
+
+export interface BootstrapVocabOptions {
+  ensureDefaultWordbook?: boolean // 默认 true
+  startSync?: boolean             // 默认 true
+  autoBackfill?: boolean          // 默认 true
+  dictBaseUrl?: string
+  customNavigate?: (vocabPath: string, route: Route) => void
+  ui?: VocabUIConfig
+}
+
+export function configureDatabase(options: { name?: string }): void
+export function configureVocabUI(config: VocabUIConfig): void
+export function bootstrapVocab(options?: BootstrapVocabOptions): Promise<void>
+export function setCustomNavigate(fn: ((vocabPath: string, route: Route) => void) | null): void
+export function setWordshkDictBaseUrl(url: string | null): void
+export function onAppStateRefresh(fn: () => void | Promise<void>): () => void
+```
+
+> **调用时序约束**：`configureDatabase`、`registerStorageExtension`、`registerSyncFileExtension`、`registerSettingsMerger` 必须在 `bootstrapVocab()` 或首次 `getDB()` 之前同步注册完毕。
+
+#### 13.3.2 存储扩展、文件同步扩展与设置自定义合并
+
+```ts
+export interface ExtraStoreSpec {
+  name: string
+  options?: IDBObjectStoreParameters
+  indexes?: {
+    name: string
+    keyPath: string | string[]
+    options?: IDBIndexParameters
+  }[]
+}
+
+export interface StorageExtension {
+  id: string
+  version?: number
+  stores?: ExtraStoreSpec[]
+  upgrade?: (
+    db: IDBPDatabase<any>,
+    oldVersion: number,
+    newVersion: number | null,
+    tx: IDBPTransaction<any, string[], 'versionchange'>
+  ) => void
+  onExport?: (db: IDBPDatabase<any>) => Promise<Record<string, unknown>>
+  onImport?: (
+    extData: Record<string, unknown> | undefined,
+    bundle: ExportBundle,
+    db: IDBPDatabase<any>
+  ) => Promise<{ outboxPaths?: string[] } | void>
+  onClear?: (db: IDBPDatabase<any>) => Promise<void>
+}
+
+export function registerStorageExtension(ext: StorageExtension): () => void
+
+export interface SyncPushResult {
+  content: string | null // 非 null 写入/更新文件；null 从远端 tree 删除该文件
+  summaryLabel?: string
+}
+
+export interface SyncFileExtension {
+  id: string
+  priority?: number // 默认 100；数字小者优先拉取执行（books/index.json 用 10，books/<id>.json 用 20）
+  match: (path: string) => boolean
+  getInitialPaths?: () => Promise<string[]> | string[]
+  pullAndMerge: (path: string, remoteData: unknown, now: number) => Promise<void>
+  onRemoteDelete?: (path: string, now: number) => Promise<void>
+  serializeForPush: (
+    path: string,
+    ctx: { remoteExists: boolean; now: number }
+  ) => Promise<SyncPushResult | undefined>
+}
+
+export function registerSyncFileExtension(ext: SyncFileExtension): () => void
+export function prettyJson(data: unknown): string
+
+export type SettingsExtensionMerger = (
+  local: SyncedSettings,
+  remote: SyncedSettings,
+  baseMerged: SyncedSettings
+) => SyncedSettings
+
+export function registerSettingsMerger(merger: SettingsExtensionMerger): () => void
+```
+
+#### 13.3.3 查词弹窗、宿主与分词纯函数导出
+
+```ts
+export interface LookupModalSlotContext {
+  translation: string
+  setTranslation: (next: string) => void
+  source: OccurrenceSource
+  setSource: (
+    next: OccurrenceSource | ((prev: OccurrenceSource) => OccurrenceSource)
+  ) => void
+}
+
+export interface LookupSaveResult {
+  wordbookId: string
+  wordbookName: string
+  entry: Entry
+  occurrence: Occurrence
+  mode: 'append' | 'new'
+}
+
+export interface OpenLookupModalParams {
+  context: string
+  ranges: [number, number][]
+  surface: string[]
+  spellingParts?: string[]
+  translation?: string
+  source: OccurrenceSource
+  lang?: TargetLang
+  query?: string
+  mode?: 'lookup' | 'direct-pending'
+  renderSlot?: (ctx: LookupModalSlotContext) => ComponentChildren
+  onSaved?: (result: LookupSaveResult) => void
+  onClose?: () => void
+}
+
+export function LookupModalHost(): VNode | null
+export function openLookupModal(params: OpenLookupModalParams): void
+export function closeLookupModal(): void
+```
+
+同步导出核心分词与选词纯函数（`.` 与 `./core` 均导出）：
+* `TOKEN_REGEX`、`normalizeContext`、`tokenizeContext`、`tokenizeCantoneseContext`、`extractTokens`、`areTokensContiguous`、`buildSpellingPartsFromRanges`、`buildSelectionFromTokens`、`detectContextLang`（主入口 `.` 另导出 `ensureWordshkIndex`）。
+
+#### 13.3.4 按书查/改出处的读写方法
+
+```ts
+export interface BookOccurrenceRecord {
+  entryId: string
+  wordbookId: string
+  key: string
+  lang: TargetLang
+  status: EntryStatus
+  entry: Entry
+  occurrence: Occurrence
+}
+
+export interface QueryBookOccurrencesOptions {
+  app?: string
+  includeDeleted?: boolean
+  activeWordbookIds?: ReadonlySet<string>
+}
+
+export function selectOccurrencesByBook(
+  entries: Entry[],
+  bookId: string,
+  options?: QueryBookOccurrencesOptions
+): BookOccurrenceRecord[]
+
+export function getOccurrencesByBook(
+  bookId: string,
+  options?: Omit<QueryBookOccurrencesOptions, 'activeWordbookIds'>
+): Promise<BookOccurrenceRecord[]>
+
+export type OccurrencePatch = Partial<
+  Pick<
+    Occurrence,
+    | 'context' | 'ranges' | 'surface' | 'spellingParts' | 'translation'
+    | 'source' | 'senses' | 'note' | 'deleted' | 'deletedAt'
+  >
+>
+
+export interface BatchUpdateOccurrencesResult {
+  updatedOccurrenceCount: number
+  updatedEntryIds: string[]
+}
+
+export function updateOccurrencesByBook(
+  bookId: string,
+  updater: (occurrence: Occurrence, entry: Entry) => OccurrencePatch | null | undefined,
+  options?: { app?: string; syncOutbox?: boolean }
+): Promise<BatchUpdateOccurrencesResult>
+
+export interface OccurrenceUpdateItem {
+  occurrenceId: string
+  entryId?: string
+  patch: OccurrencePatch
+}
+
+export function batchUpdateOccurrences(
+  updates: OccurrenceUpdateItem[],
+  options?: { syncOutbox?: boolean }
+): Promise<BatchUpdateOccurrencesResult>
+```
+
+**批量更新事务不变量**：
+1. 两个写入方法均在**单一 IndexedDB `'entries'` 读写事务**内完成变更写入；
+2. 每条被修改的 `occurrence` 自动递增 `updatedAt = Math.max(now, occ.updatedAt + 1)`；
+3. 按受影响条目的 `wordbookId` 去重，若 `options.syncOutbox !== false` 则自动调用 `enqueueOutbox(['wordbooks/<wbId>.json', ...])`；
+4. 自动通过内部监听器同步刷新内存 `entriesSignal.value`。
+
+#### 13.3.5 UI 页面、组件与响应式状态导出清单
+
+* **页面组件**：`HomePage`、`AddPage`、`WordbookPage`、`EntryDetailPage`（支持可选覆盖 props：`renderExtraRefs`、`onJumpToSource`、`getJumpToSourceState`）、`ReviewPage`（同上覆盖 props）、`SettingsPage`（支持可选覆盖 props：`renderExtraAppearance`、`renderExtraSettings`）。
+* **公共 UI 组件**：`LookupModal`、`LookupModalHost`、`Toast`、`TopBar`、`HighlightedContext`、`ConfirmDialog`、`ManualDictEditor`。
+* **状态与存储同步导出**：`wordbooksSignal`、`entriesSignal`、`settingsSignal`、`todayUsageSignal`、`todayCollegiateUsageSignal`、`syncStatusSignal`、`toastSignal`、`fatalStorageErrorSignal`、`refreshAppState`、`applyAppearanceVars`、`showToast`、`getDB`、`verifyStorageReady`、`enqueueOutbox`、`getDeviceLocal`、`getSyncedSettings`、`saveSyncedSettings`、`syncEngine`、`runPendingBackfill`、`useI18n`、`getMessages`。
+
+### 13.4 `v2.0.0 → v2.1.0` 代码改动清单（11 项文件级修改指南）
+
+1. **`package.json`**：增加 `"exports"`（`.`、`./core`、`./styles.css`），版本号升至 `2.1.0`。
+2. **`src/core/types.ts`**：增加 `DEFAULT_LINE_HEIGHT` / `MIN_LINE_HEIGHT` / `MAX_LINE_HEIGHT`、`SyncedSettings.appearance.lineHeight`、`bookPrefs`、`[key: string]: unknown`、`ExportBundle.extensions`。
+3. **`src/core/occurrences.ts` & `src/core/index.ts`**：实现 `BookOccurrenceRecord`、`QueryBookOccurrencesOptions`、`selectOccurrencesByBook`，在 `src/core/index.ts` 完整导出核心纯函数与类型。
+4. **`src/core/merge.ts`**：更新 `mergeSettings` 未知字段保留逻辑 + 实现 `registerSettingsMerger` 与 `applySettingsExtensionMergers`并在 `mergeExportBundles` 中串联。
+5. **`src/storage/db.ts`**：实现 `configureDatabase`、`ExtraStoreSpec`、`StorageExtension`、`registerStorageExtension`、`getRegisteredStorageExtensions`、`VersionError` 无版本号重开兼容、测试辅助重置 `resetDBForTests`。
+6. **`src/storage/repo.ts`**：扩展 `exportAllDataBundle` / `importDataBundle` / `clearAllLocalData` 联动 `StorageExtension`；实现 `getOccurrencesByBook`、`updateOccurrencesByBook`、`batchUpdateOccurrences` 与 `registerEntryStateSync`。
+7. **`src/sync/engine.ts`**：导出 `prettyJson`、`SyncPushResult`、`SyncFileExtension`、`registerSyncFileExtension`；实现拉取 `priority` 排序、单词本墓碑联动清理本地词条、远端已删文件检测与 `onRemoteDelete`、空仓库初始化集成 `getInitialPaths`。
+8. **`src/dict/wordshk.ts` & `src/i18n/*`**：添加 `setWordshkDictBaseUrl`、`setRuntimeLocaleOverride`（`lockUiLang` 生效时不覆盖底层设置）；新增 `jumpToSourceBtn`（`'跳转原文'` / `'Jump to Source'`）。
+9. **`src/ui/router.ts`、`src/ui/config.ts`、`src/ui/state.ts`、`src/ui/bootstrap.ts`、`src/main.tsx`**：`setCustomNavigate`、`configureVocabUI`、`applyAppearanceVars` 写 `--reader-line-height`、`onAppStateRefresh`、`bootstrapVocab` 提取。
+10. **`src/styles.css` & UI 组件/页面**：`:root` 新增 `--reader-line-height: 1.7`；更新 `LookupModal.tsx`（含 `renderSlot`、统一 `onSaved(result)`、防草稿重置锁）；新增 `LookupModalHost.tsx` 与 `ExtraRefsHost.tsx`；更新 `EntryDetailPage.tsx`、`ReviewPage.tsx`、`HomePage.tsx`、`SettingsPage.tsx`、`AddPage.tsx`。
+11. **`src/index.ts`**：导出第 13.3 节全部公共 API、页面、组件与类型。
+
+### 13.5 `v2.1.0` 新增验收标准
+
+* **`tests/extensions.test.ts`（Vitest 全覆盖）**：`mergeSettings` 未知字段保留与 `registerSettingsMerger`；`selectOccurrencesByBook`；`StorageExtension` 建表/高版本回退/`extensions` 备份导入清空；`updateOccurrencesByBook` 与 `batchUpdateOccurrences`（单事务递增时间戳、outbox 入队、`entriesSignal` 刷新）；`SyncFileExtension`（`priority` 拉取排序、`serializeForPush` 与 `null` 删远端、`onRemoteDelete`、单词本墓碑清理）；`LookupModal` 省略 `spellingParts` 合并与 `openLookupModal` 兼容。
+* **独立模式回归**：`npm run typecheck`、`npm test`、`npm run build` 全过；独立 PWA 与既有双语/双词典功能零回退。

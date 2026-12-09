@@ -1,4 +1,4 @@
-import type { IDBPObjectStore } from 'idb'
+import type { IDBPDatabase, IDBPObjectStore } from 'idb'
 import {
   createDefaultSettings,
   DAILY_MW_HARD_LIMIT,
@@ -14,11 +14,52 @@ import {
   type UsageRecord,
   type WordbookMeta
 } from '../core/types'
+import {
+  selectOccurrencesByBook,
+  type BatchUpdateOccurrencesResult,
+  type BookOccurrenceRecord,
+  type OccurrencePatch,
+  type OccurrenceUpdateItem,
+  type QueryBookOccurrencesOptions
+} from '../core/occurrences'
 import { formatDateYYYYMMDD, mergeExportBundles } from '../core/merge'
-import { getDB, notifyIfStorageFatal, type ContextVocabDB, type DictCacheRecord } from './db'
+import {
+  getDB,
+  getRegisteredStorageExtensions,
+  notifyIfStorageFatal,
+  type ContextVocabDB,
+  type DictCacheRecord
+} from './db'
+
+export {
+  selectOccurrencesByBook,
+  type BatchUpdateOccurrencesResult,
+  type BookOccurrenceRecord,
+  type OccurrencePatch,
+  type OccurrenceUpdateItem,
+  type QueryBookOccurrencesOptions
+}
 
 type MutationListener = (paths: string[]) => void
 const mutationListeners = new Set<MutationListener>()
+
+type EntryStateSyncListener = (entries: Entry[]) => void
+const entryStateSyncListeners = new Set<EntryStateSyncListener>()
+
+export function registerEntryStateSync(
+  listener: EntryStateSyncListener
+): () => void {
+  entryStateSyncListeners.add(listener)
+  return () => entryStateSyncListeners.delete(listener)
+}
+
+async function notifyEntryStateSync(): Promise<void> {
+  if (entryStateSyncListeners.size === 0) return
+  const entries = await getAllEntries(false)
+  for (const fn of entryStateSyncListeners) {
+    fn(entries)
+  }
+}
 
 export function onLocalMutation(listener: MutationListener): () => void {
   mutationListeners.add(listener)
@@ -333,6 +374,205 @@ export async function getEntriesByWordbookAndKey(
 export async function getEntry(id: string): Promise<Entry | undefined> {
   const db = await getDB()
   return db.get('entries', id)
+}
+
+export async function getOccurrencesByBook(
+  bookId: string,
+  options?: Omit<QueryBookOccurrencesOptions, 'activeWordbookIds'>
+): Promise<BookOccurrenceRecord[]> {
+  if (!bookId) return []
+  const includeDeleted = options?.includeDeleted ?? false
+  const [entries, activeWbs] = await Promise.all([
+    getAllEntries(includeDeleted),
+    includeDeleted ? Promise.resolve(undefined) : getAllWordbooks(false)
+  ])
+  const activeWordbookIds = activeWbs
+    ? new Set(activeWbs.map((w) => w.id))
+    : undefined
+  return selectOccurrencesByBook(entries, bookId, {
+    ...options,
+    activeWordbookIds
+  })
+}
+
+function applyOccurrencePatch(
+  occ: Occurrence,
+  patch: OccurrencePatch,
+  now: number
+): Occurrence {
+  const nextUpdatedAt = Math.max(now, occ.updatedAt + 1)
+  const next: Occurrence = {
+    ...occ,
+    ...patch,
+    id: occ.id,
+    updatedAt: nextUpdatedAt
+  }
+  if (patch.deleted === true && patch.deletedAt === undefined) {
+    next.deletedAt = nextUpdatedAt
+  }
+  return next
+}
+
+export async function updateOccurrencesByBook(
+  bookId: string,
+  updater: (
+    occurrence: Occurrence,
+    entry: Entry
+  ) => OccurrencePatch | null | undefined,
+  options?: { app?: string; syncOutbox?: boolean }
+): Promise<BatchUpdateOccurrencesResult> {
+  if (!bookId) {
+    return { updatedOccurrenceCount: 0, updatedEntryIds: [] }
+  }
+  const activeWbs = await getAllWordbooks(false)
+  const activeWbIds = new Set(activeWbs.map((w) => w.id))
+  const appFilter = options?.app
+
+  let updatedOccurrenceCount = 0
+  const updatedEntryIds: string[] = []
+  const affectedWordbookIds = new Set<string>()
+
+  try {
+    const db = await getDB()
+    const tx = db.transaction('entries', 'readwrite')
+    const allEntries = await tx.store.getAll()
+    const now = Date.now()
+
+    for (const entry of allEntries) {
+      if (entry.deleted || !activeWbIds.has(entry.wordbookId)) continue
+      let entryChanged = false
+      const nextOccurrences = entry.occurrences.map((occ) => {
+        if (occ.deleted) return occ
+        if (occ.source.kind !== 'external' || occ.source.refId !== bookId) {
+          return occ
+        }
+        if (appFilter !== undefined && occ.source.app !== appFilter) {
+          return occ
+        }
+        const patch = updater(occ, entry)
+        if (!patch) return occ
+
+        entryChanged = true
+        updatedOccurrenceCount++
+        return applyOccurrencePatch(occ, patch, now)
+      })
+
+      if (entryChanged) {
+        await tx.store.put({ ...entry, occurrences: nextOccurrences })
+        updatedEntryIds.push(entry.id)
+        affectedWordbookIds.add(entry.wordbookId)
+      }
+    }
+
+    await tx.done
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+
+  if (updatedEntryIds.length > 0) {
+    if (options?.syncOutbox !== false) {
+      await enqueueOutbox(
+        Array.from(affectedWordbookIds).map((id) => wordbookFilePath(id))
+      )
+    }
+    await notifyEntryStateSync()
+  }
+
+  return { updatedOccurrenceCount, updatedEntryIds }
+}
+
+export async function batchUpdateOccurrences(
+  updates: OccurrenceUpdateItem[],
+  options?: { syncOutbox?: boolean }
+): Promise<BatchUpdateOccurrencesResult> {
+  if (updates.length === 0) {
+    return { updatedOccurrenceCount: 0, updatedEntryIds: [] }
+  }
+
+  const patchByOccId = new Map<string, OccurrencePatch>()
+  const hintedEntryIds = new Set<string>()
+  let allHaveEntryId = true
+
+  for (const item of updates) {
+    const prev = patchByOccId.get(item.occurrenceId)
+    patchByOccId.set(
+      item.occurrenceId,
+      prev ? { ...prev, ...item.patch } : item.patch
+    )
+    if (item.entryId) {
+      hintedEntryIds.add(item.entryId)
+    } else {
+      allHaveEntryId = false
+    }
+  }
+
+  let updatedOccurrenceCount = 0
+  const updatedEntryIds: string[] = []
+  const affectedWordbookIds = new Set<string>()
+
+  try {
+    const db = await getDB()
+    const tx = db.transaction('entries', 'readwrite')
+
+    let candidateEntries: Entry[] = []
+    if (allHaveEntryId && hintedEntryIds.size > 0) {
+      const hintedResults = await Promise.all(
+        Array.from(hintedEntryIds).map((id) => tx.store.get(id))
+      )
+      const foundMap = new Map<string, Entry>()
+      for (const e of hintedResults) {
+        if (e) foundMap.set(e.id, e)
+      }
+      const matchedOccIds = new Set<string>()
+      for (const e of foundMap.values()) {
+        for (const occ of e.occurrences) {
+          if (patchByOccId.has(occ.id)) matchedOccIds.add(occ.id)
+        }
+      }
+      if (matchedOccIds.size === patchByOccId.size) {
+        candidateEntries = Array.from(foundMap.values())
+      } else {
+        candidateEntries = await tx.store.getAll()
+      }
+    } else {
+      candidateEntries = await tx.store.getAll()
+    }
+
+    const now = Date.now()
+    for (const entry of candidateEntries) {
+      if (entry.deleted) continue
+      let entryChanged = false
+      const nextOccurrences = entry.occurrences.map((occ) => {
+        const patch = patchByOccId.get(occ.id)
+        if (!patch || occ.deleted) return occ
+        entryChanged = true
+        updatedOccurrenceCount++
+        return applyOccurrencePatch(occ, patch, now)
+      })
+      if (entryChanged) {
+        await tx.store.put({ ...entry, occurrences: nextOccurrences })
+        updatedEntryIds.push(entry.id)
+        affectedWordbookIds.add(entry.wordbookId)
+      }
+    }
+
+    await tx.done
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+
+  if (updatedEntryIds.length > 0) {
+    if (options?.syncOutbox !== false) {
+      await enqueueOutbox(
+        Array.from(affectedWordbookIds).map((id) => wordbookFilePath(id))
+      )
+    }
+    await notifyEntryStateSync()
+  }
+
+  return { updatedOccurrenceCount, updatedEntryIds }
 }
 
 export async function saveEntry(
@@ -671,13 +911,28 @@ export async function exportAllDataBundle(): Promise<ExportBundle> {
     getSyncedSettings(),
     getAllUsage()
   ])
+  const exts = getRegisteredStorageExtensions()
+  let extensionsData: Record<string, Record<string, unknown>> | undefined
+  if (exts.some((e) => e.onExport)) {
+    const db = await getDB()
+    const rawDb = db as unknown as IDBPDatabase<any>
+    extensionsData = {}
+    for (const ext of exts) {
+      if (ext.onExport) {
+        extensionsData[ext.id] = await ext.onExport(rawDb)
+      }
+    }
+  }
   return {
     version: 1,
     exportedAt: Date.now(),
     wordbooks,
     entries,
     settings,
-    usage
+    usage,
+    ...(extensionsData && Object.keys(extensionsData).length > 0
+      ? { extensions: extensionsData }
+      : {})
   }
 }
 
@@ -742,6 +997,26 @@ export async function importDataBundle(bundle: ExportBundle): Promise<void> {
     for (const wb of merged.wordbooks) {
       affectedPaths.add(wordbookFilePath(wb.id))
     }
+
+    const exts = getRegisteredStorageExtensions()
+    if (exts.length > 0) {
+      const rawDb = db as unknown as IDBPDatabase<any>
+      for (const ext of exts) {
+        if (ext.onImport) {
+          const res = await ext.onImport(
+            bundle.extensions?.[ext.id],
+            bundle,
+            rawDb
+          )
+          if (res?.outboxPaths) {
+            for (const p of res.outboxPaths) {
+              if (p) affectedPaths.add(p)
+            }
+          }
+        }
+      }
+    }
+
     await enqueueOutbox(Array.from(affectedPaths))
   } catch (err) {
     notifyIfStorageFatal(err)
@@ -766,6 +1041,27 @@ export async function clearAllLocalData(): Promise<void> {
       tx.objectStore('outbox').clear()
     ])
     await tx.done
+
+    const exts = getRegisteredStorageExtensions()
+    if (exts.length > 0) {
+      const rawDb = db as unknown as IDBPDatabase<any>
+      for (const ext of exts) {
+        if (ext.onClear) {
+          await ext.onClear(rawDb)
+        } else if (ext.stores && ext.stores.length > 0) {
+          const existingStores = ext.stores
+            .map((s) => s.name)
+            .filter((name) => rawDb.objectStoreNames.contains(name))
+          if (existingStores.length > 0) {
+            const extTx = rawDb.transaction(existingStores, 'readwrite')
+            await Promise.all([
+              extTx.done,
+              ...existingStores.map((name) => extTx.objectStore(name).clear())
+            ])
+          }
+        }
+      }
+    }
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err

@@ -1,7 +1,13 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import {
+  openDB,
+  type DBSchema,
+  type IDBPDatabase,
+  type IDBPTransaction
+} from 'idb'
 import type {
   DeviceLocal,
   Entry,
+  ExportBundle,
   SyncedSettings,
   UsageRecord,
   WordbookMeta
@@ -29,7 +35,7 @@ export interface ContextVocabDB extends DBSchema {
     value: Entry
     indexes: {
       wordbookId: string
-      'wordbookId_key': [string, string]
+      wordbookId_key: [string, string]
       status: string
       due: number
     }
@@ -56,6 +62,35 @@ export interface ContextVocabDB extends DBSchema {
   }
 }
 
+export interface ExtraStoreSpec {
+  name: string
+  options?: IDBObjectStoreParameters
+  indexes?: {
+    name: string
+    keyPath: string | string[]
+    options?: IDBIndexParameters
+  }[]
+}
+
+export interface StorageExtension {
+  id: string
+  version?: number
+  stores?: ExtraStoreSpec[]
+  upgrade?: (
+    db: IDBPDatabase<any>,
+    oldVersion: number,
+    newVersion: number | null,
+    tx: IDBPTransaction<any, string[], 'versionchange'>
+  ) => void
+  onExport?: (db: IDBPDatabase<any>) => Promise<Record<string, unknown>>
+  onImport?: (
+    extData: Record<string, unknown> | undefined,
+    bundle: ExportBundle,
+    db: IDBPDatabase<any>
+  ) => Promise<{ outboxPaths?: string[] } | void>
+  onClear?: (db: IDBPDatabase<any>) => Promise<void>
+}
+
 export const DB_NAME = 'context-vocab'
 export const DB_VERSION = 1
 
@@ -68,8 +103,55 @@ export class StorageUnavailableError extends Error {
   }
 }
 
+let currentDbName = DB_NAME
+const storageExtensions = new Map<string, StorageExtension>()
 let dbPromise: Promise<IDBPDatabase<ContextVocabDB>> | null = null
 let storageFatalListener: ((err: StorageUnavailableError) => void) | null = null
+
+export function configureDatabase(options: { name?: string }): void {
+  const nextName = options.name?.trim()
+  if (nextName && nextName !== currentDbName) {
+    currentDbName = nextName
+    dbPromise = null
+  }
+}
+
+export function getDatabaseName(): string {
+  return currentDbName
+}
+
+export function registerStorageExtension(ext: StorageExtension): () => void {
+  storageExtensions.set(ext.id, ext)
+  return () => {
+    storageExtensions.delete(ext.id)
+  }
+}
+
+export function getRegisteredStorageExtensions(): StorageExtension[] {
+  return Array.from(storageExtensions.values())
+}
+
+export async function resetDBForTests(options?: {
+  clearExtensions?: boolean
+  resetName?: boolean
+}): Promise<void> {
+  const pending = dbPromise
+  dbPromise = null
+  if (pending) {
+    try {
+      const db = await pending
+      db.close()
+    } catch {
+      // Ignore failures closing broken test connections
+    }
+  }
+  if (options?.clearExtensions) {
+    storageExtensions.clear()
+  }
+  if (options?.resetName) {
+    currentDbName = DB_NAME
+  }
+}
 
 export function setStorageFatalListener(
   fn: ((err: StorageUnavailableError) => void) | null
@@ -108,18 +190,16 @@ export function notifyIfStorageFatal(err: unknown): void {
   }
 }
 
-export async function getDB(): Promise<IDBPDatabase<ContextVocabDB>> {
-  if (typeof indexedDB === 'undefined') {
-    const err = new StorageUnavailableError(
-      'unavailable',
-      '当前浏览器不支持 IndexedDB，无法使用本地存储。'
-    )
-    storageFatalListener?.(err)
-    throw err
-  }
-  if (!dbPromise) {
-    dbPromise = openDB<ContextVocabDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+async function openDatabaseWithFallback(): Promise<IDBPDatabase<ContextVocabDB>> {
+  const exts = getRegisteredStorageExtensions()
+  const targetVersion =
+    exts.length === 0
+      ? DB_VERSION
+      : Math.max(DB_VERSION, ...exts.map((e) => e.version ?? 2))
+
+  try {
+    return await openDB<ContextVocabDB>(currentDbName, targetVersion, {
+      upgrade(db, oldVersion, newVersion, transaction) {
         if (!db.objectStoreNames.contains('wordbooks')) {
           db.createObjectStore('wordbooks', { keyPath: 'id' })
         }
@@ -150,8 +230,53 @@ export async function getDB(): Promise<IDBPDatabase<ContextVocabDB>> {
             autoIncrement: true
           })
         }
+
+        const rawDb = db as unknown as IDBPDatabase<any>
+        const rawTx = transaction as unknown as IDBPTransaction<
+          any,
+          string[],
+          'versionchange'
+        >
+
+        for (const ext of exts) {
+          for (const spec of ext.stores ?? []) {
+            const store = rawDb.objectStoreNames.contains(spec.name)
+              ? rawTx.objectStore(spec.name)
+              : rawDb.createObjectStore(spec.name, spec.options)
+            for (const idx of spec.indexes ?? []) {
+              if (!store.indexNames.contains(idx.name)) {
+                store.createIndex(idx.name, idx.keyPath, idx.options)
+              }
+            }
+          }
+          ext.upgrade?.(rawDb, oldVersion, newVersion, rawTx)
+        }
       }
-    }).catch((err) => {
+    })
+  } catch (err) {
+    if (
+      err &&
+      typeof err === 'object' &&
+      (err as { name?: string }).name === 'VersionError'
+    ) {
+      // Fallback: open higher-version same-origin DB without requesting a downgrade version
+      return openDB<ContextVocabDB>(currentDbName)
+    }
+    throw err
+  }
+}
+
+export async function getDB(): Promise<IDBPDatabase<ContextVocabDB>> {
+  if (typeof indexedDB === 'undefined') {
+    const err = new StorageUnavailableError(
+      'unavailable',
+      '当前浏览器不支持 IndexedDB，无法使用本地存储。'
+    )
+    storageFatalListener?.(err)
+    throw err
+  }
+  if (!dbPromise) {
+    dbPromise = openDatabaseWithFallback().catch((err) => {
       dbPromise = null
       const classified =
         classifyStorageError(err) ??

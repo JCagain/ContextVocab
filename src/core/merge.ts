@@ -171,6 +171,51 @@ export function mergeEntries(
   return result.sort((a, b) => a.createdAt - b.createdAt)
 }
 
+export type SettingsExtensionMerger = (
+  local: SyncedSettings,
+  remote: SyncedSettings,
+  baseMerged: SyncedSettings
+) => SyncedSettings
+
+const settingsMergers = new Set<SettingsExtensionMerger>()
+
+/**
+ * Register a custom settings merger executed after built-in field merging.
+ */
+export function registerSettingsMerger(merger: SettingsExtensionMerger): () => void {
+  settingsMergers.add(merger)
+  return () => {
+    settingsMergers.delete(merger)
+  }
+}
+
+const BUILTIN_SETTINGS_KEYS = new Set([
+  'mwKey',
+  'mwKeyUpdatedAt',
+  'mwCollegiateKey',
+  'mwCollegiateKeyUpdatedAt',
+  'uiLang',
+  'uiLangUpdatedAt',
+  'appearance',
+  'savedLabels',
+  'fsrs',
+  'lastWordbookId',
+  'lastYueWordbookId',
+  'reviewScopeIds',
+  'prefsUpdatedAt'
+])
+
+function hasNumericUpdatedAt(
+  val: unknown
+): val is Record<string, unknown> & { updatedAt: number } {
+  return (
+    typeof val === 'object' &&
+    val !== null &&
+    !Array.isArray(val) &&
+    typeof (val as { updatedAt?: unknown }).updatedAt === 'number'
+  )
+}
+
 export function mergeSettings(
   local: SyncedSettings,
   remote: SyncedSettings
@@ -191,7 +236,7 @@ export function mergeSettings(
   const resolvedUiLang = uiLangFromRemote ? remote.uiLang : local.uiLang
   const resolvedUiLangUpdatedAt = uiLangFromRemote ? remoteUiUpdatedAt : localUiUpdatedAt
 
-  return {
+  const baseMerged: SyncedSettings = {
     mwKey: mwFromRemote ? remote.mwKey : local.mwKey,
     mwKeyUpdatedAt: mwFromRemote ? remote.mwKeyUpdatedAt : local.mwKeyUpdatedAt,
     mwCollegiateKey: mwColFromRemote
@@ -220,6 +265,66 @@ export function mergeSettings(
         : undefined,
     prefsUpdatedAt: prefsFromRemote ? remote.prefsUpdatedAt : local.prefsUpdatedAt
   }
+
+  // Preserve unknown / host extension fields with LWW rules
+  const extraKeys = new Set<string>()
+  for (const k of Object.keys(local)) {
+    if (!BUILTIN_SETTINGS_KEYS.has(k)) extraKeys.add(k)
+  }
+  for (const k of Object.keys(remote)) {
+    if (!BUILTIN_SETTINGS_KEYS.has(k)) extraKeys.add(k)
+  }
+
+  const handledKeys = new Set<string>()
+
+  // Pass 1: handle <key> + <key>UpdatedAt pairs
+  for (const k of extraKeys) {
+    if (handledKeys.has(k) || k.endsWith('UpdatedAt')) continue
+    const tsKey = `${k}UpdatedAt`
+    const hasLocalTs = typeof local[tsKey] === 'number'
+    const hasRemoteTs = typeof remote[tsKey] === 'number'
+    if (!hasLocalTs && !hasRemoteTs) continue
+
+    handledKeys.add(k)
+    handledKeys.add(tsKey)
+
+    const localTs = hasLocalTs ? (local[tsKey] as number) : -1
+    const remoteTs = hasRemoteTs ? (remote[tsKey] as number) : -1
+    const localDefined = local[k] !== undefined
+    const remoteDefined = remote[k] !== undefined
+
+    if (localDefined && !remoteDefined && remoteTs <= localTs) {
+      baseMerged[k] = local[k]
+    } else if (remoteDefined && !localDefined && localTs <= remoteTs) {
+      baseMerged[k] = remote[k]
+    } else {
+      baseMerged[k] = remoteTs > localTs ? remote[k] : local[k]
+    }
+    baseMerged[tsKey] = Math.max(localTs, remoteTs)
+  }
+
+  // Pass 2: handle remaining standalone extra keys
+  for (const k of extraKeys) {
+    if (handledKeys.has(k)) continue
+    const localVal = local[k]
+    const remoteVal = remote[k]
+    if (localVal !== undefined && remoteVal === undefined) {
+      baseMerged[k] = localVal
+    } else if (localVal === undefined && remoteVal !== undefined) {
+      baseMerged[k] = remoteVal
+    } else if (hasNumericUpdatedAt(localVal) && hasNumericUpdatedAt(remoteVal)) {
+      baseMerged[k] =
+        remoteVal.updatedAt > localVal.updatedAt ? remoteVal : localVal
+    } else {
+      baseMerged[k] = prefsFromRemote ? remoteVal : localVal
+    }
+  }
+
+  let result: SyncedSettings = baseMerged
+  for (const merger of settingsMergers) {
+    result = merger(local, remote, result)
+  }
+  return result
 }
 
 export function formatDateYYYYMMDD(date: Date): string {
@@ -286,10 +391,26 @@ export function mergeExportBundles(
   incoming: Omit<ExportBundle, 'version' | 'exportedAt'>,
   now = Date.now()
 ): Omit<ExportBundle, 'version' | 'exportedAt'> {
+  let mergedExtensions: Record<string, Record<string, unknown>> | undefined
+  if (local.extensions || incoming.extensions) {
+    mergedExtensions = {}
+    const extIds = new Set([
+      ...Object.keys(local.extensions ?? {}),
+      ...Object.keys(incoming.extensions ?? {})
+    ])
+    for (const id of extIds) {
+      mergedExtensions[id] = {
+        ...(local.extensions?.[id] ?? {}),
+        ...(incoming.extensions?.[id] ?? {})
+      }
+    }
+  }
+
   return {
     wordbooks: mergeWordbooks(local.wordbooks, incoming.wordbooks, now),
     entries: mergeEntries(local.entries, incoming.entries, now),
     settings: mergeSettings(local.settings, incoming.settings),
-    usage: mergeUsage(local.usage, incoming.usage, now)
+    usage: mergeUsage(local.usage, incoming.usage, now),
+    ...(mergedExtensions ? { extensions: mergedExtensions } : {})
   }
 }

@@ -42,16 +42,39 @@ export const currentRoute = signal<Route>(
   typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'add' }
 )
 
+let customNavigateFn: ((vocabPath: string, route: Route) => void) | null = null
+
+export function setCustomNavigate(
+  fn: ((vocabPath: string, route: Route) => void) | null
+): void {
+  customNavigateFn = fn
+}
+
 export function navigate(hashPath: string): void {
-  const normalized = hashPath.startsWith('#') ? hashPath : `#${hashPath}`
+  const withoutHash = hashPath.startsWith('#') ? hashPath.slice(1) : hashPath
+  const vocabPath = withoutHash.startsWith('/') ? withoutHash : `/${withoutHash}`
+  const parsedRoute = parseHash(`#${vocabPath}`)
+  if (customNavigateFn) {
+    currentRoute.value = parsedRoute
+    customNavigateFn(vocabPath, parsedRoute)
+    return
+  }
+  const normalized = `#${vocabPath}`
+  if (typeof window === 'undefined') {
+    currentRoute.value = parsedRoute
+    return
+  }
   if (window.location.hash === normalized) {
-    currentRoute.value = parseHash(normalized)
+    currentRoute.value = parsedRoute
   } else {
     window.location.hash = normalized
   }
 }
 
 export function initRouter(): () => void {
+  if (typeof window === 'undefined') {
+    return () => {}
+  }
   const onHashChange = () => {
     currentRoute.value = parseHash(window.location.hash)
     window.scrollTo(0, 0)

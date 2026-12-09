@@ -375,10 +375,10 @@ export function AddPage() {
         initialQuery={selection.query}
         sourceLabel={sourceLabel}
         translation={translation}
-        onSaved={(wbName) => {
+        onSaved={({ wordbookName }) => {
           setModalMode(null)
           setSelectedIndices([])
-          showToast(m.savedToWordbookToast(wbName))
+          showToast(m.savedToWordbookToast(wordbookName))
         }}
         onClose={() => setModalMode(null)}
       />

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
 import {
@@ -22,8 +23,10 @@ import {
   saveEntry
 } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { ExtraRefsHost } from '../components/ExtraRefsHost'
 import { HighlightedContext } from '../components/HighlightedContext'
 import { ManualDictEditor } from '../components/ManualDictEditor'
+import { vocabUIConfigSignal, type JumpToSourceState } from '../config'
 import { navigate } from '../router'
 import {
   playAudioUrl,
@@ -33,8 +36,11 @@ import {
   wordbooksSignal
 } from '../state'
 
-interface EntryDetailPageProps {
+export interface EntryDetailPageProps {
   entryId: string
+  renderExtraRefs?: (occurrence: Occurrence) => ComponentChildren
+  onJumpToSource?: (occurrence: Occurrence) => void
+  getJumpToSourceState?: (occurrence: Occurrence) => JumpToSourceState | null
 }
 
 function formatDateTime(ms: number): string {
@@ -45,8 +51,18 @@ function formatDateTime(ms: number): string {
   )}:${pad(d.getMinutes())}`
 }
 
-export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
+export function EntryDetailPage({
+  entryId,
+  renderExtraRefs,
+  onJumpToSource,
+  getJumpToSourceState
+}: EntryDetailPageProps) {
   const { lang: uiLang, m } = useI18n()
+  const uiConfig = vocabUIConfigSignal.value
+  const effectiveRenderExtraRefs = renderExtraRefs ?? uiConfig.renderExtraRefs
+  const effectiveOnJumpToSource = onJumpToSource ?? uiConfig.onJumpToSource
+  const effectiveGetJumpToSourceState =
+    getJumpToSourceState ?? uiConfig.getJumpToSourceState
   const [entry, setEntry] = useState<Entry | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -806,6 +822,12 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
         ) : (
           activeOccurrences.map((occ) => {
             const isEditing = editingOccId === occ.id
+            const jumpState =
+              occ.source.kind === 'external' && effectiveOnJumpToSource
+                ? effectiveGetJumpToSourceState
+                  ? effectiveGetJumpToSourceState(occ)
+                  : {}
+                : null
             return (
               <div key={occ.id} class="card stack-sm">
                 <div class="row-between">
@@ -821,6 +843,24 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                     <span class="small muted">{formatDateTime(occ.createdAt)}</span>
                   </div>
                   <div class="row">
+                    {occ.source.kind === 'external' &&
+                      effectiveOnJumpToSource &&
+                      jumpState !== null && (
+                        <>
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            disabled={Boolean(jumpState.disabled)}
+                            title={jumpState.reason}
+                            onClick={() => effectiveOnJumpToSource(occ)}
+                          >
+                            {m.jumpToSourceBtn}
+                          </button>
+                          {jumpState.disabled && jumpState.reason && (
+                            <span class="small muted">{jumpState.reason}</span>
+                          )}
+                        </>
+                      )}
                     {!isEditing && (
                       <button
                         type="button"
@@ -851,6 +891,13 @@ export function EntryDetailPage({ entryId }: EntryDetailPageProps) {
                         {m.translationPrefix}
                         {occ.translation}
                       </div>
+                    )}
+                    {occ.source.kind === 'external' && effectiveRenderExtraRefs && (
+                      <ExtraRefsHost
+                        key={occ.id}
+                        occurrence={occ}
+                        renderExtraRefs={effectiveRenderExtraRefs}
+                      />
                     )}
                     {!isYue && (
                       <div class="small">

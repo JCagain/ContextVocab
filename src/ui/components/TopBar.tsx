@@ -1,5 +1,6 @@
 import { setUiLang, useI18n } from '../../i18n'
 import { syncEngine } from '../../sync/engine'
+import { vocabUIConfigSignal } from '../config'
 import { currentRoute, navigate } from '../router'
 import { pwaUpdateAvailableSignal, syncStatusSignal } from '../state'
 
@@ -124,14 +125,16 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
                 {m.syncNow}
               </button>
             )}
-            <button
-              type="button"
-              class="btn btn-sm"
-              title={m.switchUiLangTitle}
-              onClick={() => void setUiLang(lang === 'zh' ? 'en' : 'zh')}
-            >
-              {m.switchUiLangLabel}
-            </button>
+            {!vocabUIConfigSignal.value.lockUiLang && (
+              <button
+                type="button"
+                class="btn btn-sm"
+                title={m.switchUiLangTitle}
+                onClick={() => void setUiLang(lang === 'zh' ? 'en' : 'zh')}
+              >
+                {m.switchUiLangLabel}
+              </button>
+            )}
           </div>
         </div>
       </header>

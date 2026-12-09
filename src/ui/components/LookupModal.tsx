@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
+import {
+  buildSpellingPartsFromRanges,
+  detectContextLang
+} from '../../core/tokenize'
 import {
   DAILY_MW_HARD_LIMIT,
   getWordbookLang,
@@ -9,6 +14,7 @@ import {
   type MwDictSource,
   type Occurrence,
   type OccurrenceSense,
+  type OccurrenceSource,
   type TargetLang
 } from '../../core/types'
 import { formatDictItemPos } from '../../core/wordshkTags'
@@ -35,19 +41,95 @@ import {
 } from '../state'
 import { ManualDictEditor } from './ManualDictEditor'
 
+export interface LookupModalSlotContext {
+  translation: string
+  setTranslation: (next: string) => void
+  source: OccurrenceSource
+  setSource: (
+    next: OccurrenceSource | ((prev: OccurrenceSource) => OccurrenceSource)
+  ) => void
+}
+
+export interface LookupSaveResult {
+  wordbookId: string
+  wordbookName: string
+  entry: Entry
+  occurrence: Occurrence
+  mode: 'append' | 'new'
+}
+
 export interface LookupModalProps {
   open: boolean
-  mode: 'lookup' | 'direct-pending'
-  lang: TargetLang
+  sessionId?: number
+  mode?: 'lookup' | 'direct-pending'
+  lang?: TargetLang
   context: string
   ranges: [number, number][]
   surface: string[]
-  initialSpellingParts: string[]
-  initialQuery: string
+  spellingParts?: string[]
+  initialSpellingParts?: string[]
+  query?: string
+  initialQuery?: string
+  source?: OccurrenceSource
   sourceLabel?: string
   translation?: string
-  onSaved: (wordbookName: string) => void
+  renderSlot?: (ctx: LookupModalSlotContext) => ComponentChildren
+  onSaved?: (result: LookupSaveResult) => void
   onClose: () => void
+}
+
+export function resolveLookupModalDefaults(params: {
+  context: string
+  ranges: [number, number][]
+  surface: string[]
+  spellingParts?: string[]
+  initialSpellingParts?: string[]
+  query?: string
+  initialQuery?: string
+  lang?: TargetLang
+  source?: OccurrenceSource
+  sourceLabel?: string
+  translation?: string
+  mode?: 'lookup' | 'direct-pending'
+}): {
+  mode: 'lookup' | 'direct-pending'
+  lang: TargetLang
+  spellingParts: string[]
+  query: string
+  source: OccurrenceSource
+  translation: string
+} {
+  const effectiveLang = params.lang ?? detectContextLang(params.context)
+  const effectiveSpellingParts =
+    params.spellingParts ??
+    params.initialSpellingParts ??
+    buildSpellingPartsFromRanges(
+      params.context,
+      params.ranges,
+      params.surface,
+      effectiveLang
+    )
+  const defaultQuery =
+    effectiveLang === 'yue'
+      ? params.surface.join('').trim()
+      : params.surface.join(' ').trim().toLowerCase()
+  const effectiveQuery = (
+    params.query ??
+    params.initialQuery ??
+    defaultQuery
+  ).trim()
+  const effectiveSource: OccurrenceSource = params.source ?? {
+    kind: 'manual',
+    label: params.sourceLabel?.trim() || undefined
+  }
+  return {
+    mode: params.mode ?? 'lookup',
+    lang: effectiveLang,
+    spellingParts: effectiveSpellingParts,
+    query: effectiveQuery,
+    source: effectiveSource,
+    translation: params.translation ?? ''
+  }
 }
 
 type CombinedLookupOutcome =
@@ -70,20 +152,42 @@ function summarizeSenses(entry: Entry, noDefText: string): string {
 
 export function LookupModal({
   open,
-  mode,
-  lang,
+  sessionId,
+  mode: rawMode,
+  lang: rawLang,
   context,
   ranges,
   surface,
+  spellingParts: propSpellingParts,
   initialSpellingParts,
+  query: propQuery,
   initialQuery,
+  source: propSource,
   sourceLabel,
-  translation,
+  translation: propTranslation,
+  renderSlot,
   onSaved,
   onClose
 }: LookupModalProps) {
+  const resolved = resolveLookupModalDefaults({
+    context,
+    ranges,
+    surface,
+    spellingParts: propSpellingParts,
+    initialSpellingParts,
+    query: propQuery,
+    initialQuery,
+    lang: rawLang,
+    source: propSource,
+    sourceLabel,
+    translation: propTranslation,
+    mode: rawMode
+  })
+  const mode = resolved.mode
+  const lang = resolved.lang
+
   const { lang: uiLang, m } = useI18n()
-  const [query, setQuery] = useState(initialQuery)
+  const [query, setQuery] = useState(resolved.query)
   const [loading, setLoading] = useState(false)
   const [outcome, setOutcome] = useState<CombinedLookupOutcome | null>(null)
   const [manualDict, setManualDict] = useState<DictData | null>(null)
@@ -95,25 +199,45 @@ export function LookupModal({
   const [newWbName, setNewWbName] = useState('')
   const [newWbError, setNewWbError] = useState('')
 
-  const [entryKey, setEntryKey] = useState(initialQuery)
+  const [entryKey, setEntryKey] = useState(resolved.query)
   const [matchingEntries, setMatchingEntries] = useState<Entry[]>([])
   const [saveMode, setSaveMode] = useState<'append' | 'new'>('append')
   const [targetEntryId, setTargetEntryId] = useState<string>('')
 
-  const [spellingParts, setSpellingParts] = useState<string[]>(initialSpellingParts)
+  const [spellingParts, setSpellingParts] = useState<string[]>(
+    resolved.spellingParts
+  )
+  const [draftTranslation, setDraftTranslation] = useState<string>(
+    resolved.translation
+  )
+  const [draftSource, setDraftSource] = useState<OccurrenceSource>(resolved.source)
   const [note, setNote] = useState('')
   const [quotaAlert, setQuotaAlert] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+
+  const activeSessionKeyRef = useRef<string | null>(null)
+  const rangesKey = ranges.map((r) => `${r[0]}:${r[1]}`).join(',')
+  const selectionSessionKey = `${sessionId ?? 0}|${mode}|${lang}|${context}|${rangesKey}|${resolved.query}`
 
   const scopedWordbooks = wordbooksSignal.value.filter(
     (wb) => getWordbookLang(wb) === lang
   )
 
   useEffect(() => {
-    if (!open) return
-    setQuery(initialQuery)
-    setEntryKey(initialQuery)
-    setSpellingParts(initialSpellingParts)
+    if (!open) {
+      activeSessionKeyRef.current = null
+      return
+    }
+    if (activeSessionKeyRef.current === selectionSessionKey) {
+      return
+    }
+    activeSessionKeyRef.current = selectionSessionKey
+
+    setQuery(resolved.query)
+    setEntryKey(resolved.query)
+    setSpellingParts(resolved.spellingParts)
+    setDraftTranslation(resolved.translation)
+    setDraftSource(resolved.source)
     setNote('')
     setSelectedSenses([])
     setManualDict(null)
@@ -138,10 +262,10 @@ export function LookupModal({
       setWordbookId(validLast ? validLast.id : wbs[0].id)
 
       if (mode === 'lookup') {
-        await runLookup(initialQuery)
+        await runLookup(resolved.query)
       }
     })()
-  }, [open, initialQuery, mode, lang])
+  }, [open, selectionSessionKey])
 
   // Check duplicate key in selected wordbook
   useEffect(() => {
@@ -269,41 +393,47 @@ export function LookupModal({
         status = 'pending'
       }
 
+      const normalizedSource: OccurrenceSource =
+        draftSource.kind === 'manual'
+          ? { kind: 'manual', label: draftSource.label?.trim() || undefined }
+          : draftSource
+
       const newOccurrence: Occurrence = {
         id: crypto.randomUUID(),
         context,
         ranges,
         surface,
         spellingParts: cleanParts,
-        translation: translation?.trim() || undefined,
-        source: {
-          kind: 'manual',
-          label: sourceLabel?.trim() || undefined
-        },
+        translation: draftTranslation.trim() || undefined,
+        source: normalizedSource,
         senses: selectedSenses.length > 0 ? selectedSenses : undefined,
         note: note.trim(),
         createdAt: now,
         updatedAt: now
       }
 
-      if (saveMode === 'append' && matchingEntries.length > 0) {
+      const actualSaveMode: 'append' | 'new' =
+        saveMode === 'append' && matchingEntries.length > 0 ? 'append' : 'new'
+      let savedEntry: Entry
+
+      if (actualSaveMode === 'append') {
         const target =
           matchingEntries.find((mEntry) => mEntry.id === targetEntryId) ??
           matchingEntries[0]
-        const updatedEntry: Entry = {
+        savedEntry = {
           ...target,
           occurrences: [...target.occurrences, newOccurrence],
           dict: target.dict ?? activeDict,
           status: target.status === 'ok' ? 'ok' : status,
           metaUpdatedAt: !target.dict && activeDict ? now : target.metaUpdatedAt
         }
-        await saveEntry(updatedEntry, true)
+        await saveEntry(savedEntry, true)
       } else {
         const normalizedQuery =
           lang === 'yue'
             ? query.trim() || cleanKey
             : query.trim().toLowerCase() || cleanKey
-        const freshEntry: Entry = {
+        savedEntry = {
           id: crypto.randomUUID(),
           wordbookId,
           ...(lang === 'yue' ? { lang: 'yue' } : {}),
@@ -316,7 +446,7 @@ export function LookupModal({
           card: createInitialCardState(now),
           createdAt: now
         }
-        await saveEntry(freshEntry, true)
+        await saveEntry(savedEntry, true)
       }
 
       // Update lastWordbookId / lastYueWordbookId
@@ -342,7 +472,13 @@ export function LookupModal({
       const wbName =
         wordbooksSignal.value.find((w) => w.id === wordbookId)?.name ??
         (lang === 'yue' ? m.defaultWordbookYue : m.defaultWordbookEn)
-      onSaved(wbName)
+      onSaved?.({
+        wordbookId,
+        wordbookName: wbName,
+        entry: savedEntry,
+        occurrence: newOccurrence,
+        mode: actualSaveMode
+      })
     } finally {
       setSaving(false)
     }
@@ -727,6 +863,14 @@ export function LookupModal({
               </div>
             </div>
           )}
+
+          {/* Host slot (e.g. parallel reader multi-version refs) */}
+          {renderSlot?.({
+            translation: draftTranslation,
+            setTranslation: setDraftTranslation,
+            source: draftSource,
+            setSource: (next) => setDraftSource(next)
+          })}
 
           {/* 5. Note */}
           <div class="field">

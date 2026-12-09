@@ -8,6 +8,7 @@ import {
 import { useI18n } from '../../i18n'
 import { createWordbook, deleteWordbook, updateWordbook } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { vocabUIConfigSignal } from '../config'
 import { navigate } from '../router'
 import {
   downloadTextFile,
@@ -19,6 +20,12 @@ import {
 
 export function HomePage() {
   const { lang: uiLang, m } = useI18n()
+  const uiConfig = vocabUIConfigSignal.value
+  const supportedLangs: TargetLang[] =
+    uiConfig.supportedTargetLangs && uiConfig.supportedTargetLangs.length > 0
+      ? uiConfig.supportedTargetLangs
+      : ['en', 'yue']
+  const defaultLang = supportedLangs[0]
   const wordbooks = wordbooksSignal.value
   const entries = entriesSignal.value
   const now = Date.now()
@@ -26,7 +33,7 @@ export function HomePage() {
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [newDesc, setNewDesc] = useState('')
-  const [newLang, setNewLang] = useState<TargetLang>('en')
+  const [newLang, setNewLang] = useState<TargetLang>(defaultLang)
   const [formError, setFormError] = useState('')
 
   const [editingWb, setEditingWb] = useState<WordbookMeta | null>(null)
@@ -39,11 +46,12 @@ export function HomePage() {
   const handleCreate = async () => {
     setFormError('')
     try {
-      await createWordbook(newName, newDesc, newLang)
+      const targetLang = supportedLangs.includes(newLang) ? newLang : defaultLang
+      await createWordbook(newName, newDesc, targetLang)
       await refreshAppState()
       setNewName('')
       setNewDesc('')
-      setNewLang('en')
+      setNewLang(defaultLang)
       setShowCreate(false)
       showToast(m.wbCreatedToast)
     } catch (err) {
@@ -104,6 +112,7 @@ export function HomePage() {
             class="btn btn-primary"
             onClick={() => {
               setFormError('')
+              setNewLang(defaultLang)
               setShowCreate((v) => !v)
             }}
           >
@@ -125,19 +134,25 @@ export function HomePage() {
               onInput={(e) => setNewName((e.target as HTMLInputElement).value)}
             />
           </div>
-          <div class="field">
-            <label class="field-label">{m.wbLangLabel}</label>
-            <select
-              class="select"
-              value={newLang}
-              onChange={(e) =>
-                setNewLang((e.target as HTMLSelectElement).value as TargetLang)
-              }
-            >
-              <option value="en">{m.wbLangOptEn}</option>
-              <option value="yue">{m.wbLangOptYue}</option>
-            </select>
-          </div>
+          {supportedLangs.length > 1 && (
+            <div class="field">
+              <label class="field-label">{m.wbLangLabel}</label>
+              <select
+                class="select"
+                value={newLang}
+                onChange={(e) =>
+                  setNewLang((e.target as HTMLSelectElement).value as TargetLang)
+                }
+              >
+                {supportedLangs.includes('en') && (
+                  <option value="en">{m.wbLangOptEn}</option>
+                )}
+                {supportedLangs.includes('yue') && (
+                  <option value="yue">{m.wbLangOptYue}</option>
+                )}
+              </select>
+            </div>
+          )}
           <div class="field">
             <label class="field-label">{m.wbDescLabel}</label>
             <input
@@ -171,17 +186,21 @@ export function HomePage() {
           class="card stack-sm"
           style="background: var(--primary-soft); border-color: var(--primary-border)"
         >
-          <strong>{m.welcomeTitle}</strong>
+          <strong>{uiConfig.emptyWelcomeAction?.title ?? m.welcomeTitle}</strong>
           <p class="small muted" style="margin: 0">
-            {m.welcomeDesc}
+            {uiConfig.emptyWelcomeAction?.description ?? m.welcomeDesc}
           </p>
           <div>
             <button
               type="button"
               class="btn btn-primary"
-              onClick={() => navigate('/add')}
+              onClick={() =>
+                uiConfig.emptyWelcomeAction
+                  ? uiConfig.emptyWelcomeAction.onClick()
+                  : navigate('/add')
+              }
             >
-              {m.pasteFirstContext}
+              {uiConfig.emptyWelcomeAction?.buttonLabel ?? m.pasteFirstContext}
             </button>
           </div>
         </div>

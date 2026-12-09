@@ -256,6 +256,7 @@ export const zh = {
   noOccurrencesDesc: '暂无出处（复习认读卡时「提示」按钮不可用，拼写卡答案退回条目键）。',
   noOccurrencesDescYue: '暂无出处（复习时「提示」按钮不可用）。',
   externalSourcePrefix: (app: string) => `外部来源：${app}`,
+  jumpToSourceBtn: '跳转原文',
   deleteOccBtn: '删除出处',
   translationPrefix: '译文：',
   spellingAnswerPrefix: '拼写答案：',

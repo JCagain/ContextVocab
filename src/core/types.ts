@@ -123,6 +123,7 @@ export interface SyncedSettings {
   appearance: {
     fontSize: number
     maxWidth?: number
+    lineHeight?: number
     updatedAt: number
   }
   savedLabels: {
@@ -138,6 +139,9 @@ export interface SyncedSettings {
   lastYueWordbookId?: string
   reviewScopeIds?: string[]
   prefsUpdatedAt: number
+  bookPrefs?: Record<string, unknown>
+  lineHeight?: number
+  [key: string]: unknown
 }
 
 export interface DeviceLocal {
@@ -181,6 +185,7 @@ export interface ExportBundle {
   entries: Entry[]
   settings: SyncedSettings
   usage: UsageRecord[]
+  extensions?: Record<string, Record<string, unknown>>
 }
 
 export type ReviewGrade = 'again' | 'hard' | 'good' | 'easy'
@@ -206,6 +211,9 @@ export const MAX_FONT_SIZE = 24
 export const DEFAULT_MAX_WIDTH = 800
 export const MIN_MAX_WIDTH = 600
 export const MAX_MAX_WIDTH = 1280
+export const DEFAULT_LINE_HEIGHT = 1.7
+export const MIN_LINE_HEIGHT = 1.0
+export const MAX_LINE_HEIGHT = 2.0
 export const DEFAULT_REQUEST_RETENTION = 0.9
 export const MIN_REQUEST_RETENTION = 0.75
 export const MAX_REQUEST_RETENTION = 0.97

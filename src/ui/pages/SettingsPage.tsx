@@ -1,9 +1,12 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
 import {
   DAILY_MW_HARD_LIMIT,
   DEFAULT_FONT_SIZE,
   DEFAULT_MAX_WIDTH,
+  getEntryLang,
+  getWordbookLang,
   MAX_FONT_SIZE,
   MAX_MAX_WIDTH,
   MAX_REQUEST_RETENTION,
@@ -25,6 +28,7 @@ import {
 import { syncEngine } from '../../sync/engine'
 import { testGitHubConnection } from '../../sync/github'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { vocabUIConfigSignal } from '../config'
 import {
   downloadTextFile,
   entriesSignal,
@@ -37,7 +41,12 @@ import {
   wordbooksSignal
 } from '../state'
 
-const APP_VERSION = '2.0.0'
+const APP_VERSION = '2.1.0'
+
+export interface SettingsPageProps {
+  renderExtraAppearance?: () => ComponentChildren
+  renderExtraSettings?: () => ComponentChildren
+}
 
 function formatTime(ms: number, neverText: string): string {
   if (!ms) return neverText
@@ -48,8 +57,22 @@ function formatTime(ms: number, neverText: string): string {
   )}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
-export function SettingsPage() {
+export function SettingsPage({
+  renderExtraAppearance,
+  renderExtraSettings
+}: SettingsPageProps = {}) {
   const { lang: uiLang, m } = useI18n()
+  const uiConfig = vocabUIConfigSignal.value
+  const effectiveRenderExtraAppearance =
+    renderExtraAppearance ?? uiConfig.renderExtraAppearance
+  const effectiveRenderExtraSettings =
+    renderExtraSettings ?? uiConfig.renderExtraSettings
+  const isUiLangLocked = Boolean(uiConfig.lockUiLang)
+  const showWordshkNotice =
+    !uiConfig.supportedTargetLangs ||
+    uiConfig.supportedTargetLangs.includes('yue') ||
+    wordbooksSignal.value.some((w) => getWordbookLang(w) === 'yue') ||
+    entriesSignal.value.some((e) => getEntryLang(e) === 'yue')
   const settings = settingsSignal.value
   const syncStatus = syncStatusSignal.value
   const todayUsage = todayUsageSignal.value
@@ -251,6 +274,7 @@ export function SettingsPage() {
       {
         ...current,
         appearance: {
+          ...current.appearance,
           fontSize: nextFontSize,
           maxWidth: nextMaxWidth,
           updatedAt: Date.now()
@@ -558,20 +582,22 @@ export function SettingsPage() {
       {/* 5. Language & Appearance */}
       <section class="card stack-sm">
         <h2 class="section-title">{m.appearanceSectionTitle}</h2>
-        <div class="field">
-          <label class="field-label">{m.uiLangLabel}</label>
-          <select
-            class="select"
-            style="max-width: 240px"
-            value={uiLang}
-            onChange={(e) =>
-              void setUiLang((e.target as HTMLSelectElement).value as UiLang)
-            }
-          >
-            <option value="zh">{m.uiLangZh}</option>
-            <option value="en">{m.uiLangEn}</option>
-          </select>
-        </div>
+        {!isUiLangLocked && (
+          <div class="field">
+            <label class="field-label">{m.uiLangLabel}</label>
+            <select
+              class="select"
+              style="max-width: 240px"
+              value={uiLang}
+              onChange={(e) =>
+                void setUiLang((e.target as HTMLSelectElement).value as UiLang)
+              }
+            >
+              <option value="zh">{m.uiLangZh}</option>
+              <option value="en">{m.uiLangEn}</option>
+            </select>
+          </div>
+        )}
         <div class="field">
           <label class="field-label">
             {m.fontSizeLabel(MIN_FONT_SIZE, MAX_FONT_SIZE, fontSize)}
@@ -608,7 +634,10 @@ export function SettingsPage() {
             }
           />
         </div>
+        {effectiveRenderExtraAppearance?.()}
       </section>
+
+      {effectiveRenderExtraSettings?.()}
 
       {/* 6. Data */}
       <section class="card stack-sm">
@@ -663,37 +692,39 @@ export function SettingsPage() {
           <strong>{m.pwaHintTitle}</strong>
           {m.pwaHintBody}
         </div>
-        <div class="alert small" style="margin-top: 4px">
-          <div>
-            <strong>Words.hk (粵典) Open Data Notice:</strong> Cantonese dictionary
-            entries and bilingual examples are derived from{' '}
-            <a
-              href="https://words.hk/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              words.hk
-            </a>{' '}
-            (Hong Kong Lexicography Limited) and used under the{' '}
-            <a
-              href="https://words.hk/base/hoifong/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Non-Commercial Open Data License 1.0
-            </a>
-            . Provided as-is without warranty; non-commercial use only. Credits to
-            all contributors listed in{' '}
-            <a
-              href="https://words.hk/base/hoifong/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              words.hk Special Thanks
-            </a>
-            .
+        {showWordshkNotice && (
+          <div class="alert small" style="margin-top: 4px">
+            <div>
+              <strong>Words.hk (粵典) Open Data Notice:</strong> Cantonese dictionary
+              entries and bilingual examples are derived from{' '}
+              <a
+                href="https://words.hk/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                words.hk
+              </a>{' '}
+              (Hong Kong Lexicography Limited) and used under the{' '}
+              <a
+                href="https://words.hk/base/hoifong/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Non-Commercial Open Data License 1.0
+              </a>
+              . Provided as-is without warranty; non-commercial use only. Credits to
+              all contributors listed in{' '}
+              <a
+                href="https://words.hk/base/hoifong/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                words.hk Special Thanks
+              </a>
+              .
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       <ConfirmDialog

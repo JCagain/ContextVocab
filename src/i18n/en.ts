@@ -273,6 +273,7 @@ export const en: Messages = {
     'No occurrences yet (Hint is disabled during review; spelling falls back to entry key).',
   noOccurrencesDescYue: 'No occurrences yet (Hint is disabled during review).',
   externalSourcePrefix: (app: string) => `External: ${app}`,
+  jumpToSourceBtn: 'Jump to Source',
   deleteOccBtn: 'Delete',
   translationPrefix: 'Translation: ',
   spellingAnswerPrefix: 'Spelling answer: ',

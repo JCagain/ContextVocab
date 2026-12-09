@@ -44,6 +44,16 @@ let jpIndexPromise: Promise<WordshkJyutpingIndex> | null = null
 
 const shardCache = new Map<number, WordshkShardData>()
 const shardPromises = new Map<number, Promise<WordshkShardData>>()
+let customDictBaseUrl: string | null = null
+
+export function setWordshkDictBaseUrl(url: string | null): void {
+  const trimmed = url?.trim()
+  if (!trimmed) {
+    customDictBaseUrl = null
+    return
+  }
+  customDictBaseUrl = trimmed.endsWith('/') ? trimmed : `${trimmed}/`
+}
 
 export function createS2TNormalizer(s2t: [string, string]): (text: string) => string {
   const [simpStr, tradStr] = s2t
@@ -87,6 +97,7 @@ function toStrArray(val: string | string[] | undefined): string[] {
 }
 
 function getDictBaseUrl(): string {
+  if (customDictBaseUrl) return customDictBaseUrl
   const base = import.meta.env.BASE_URL || '/'
   return `${base.endsWith('/') ? base : `${base}/`}dict/`
 }

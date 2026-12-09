@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   applyReviewGrade,
@@ -22,7 +23,9 @@ import {
 import { formatDictItemPos } from '../../core/wordshkTags'
 import { useI18n } from '../../i18n'
 import { saveEntry, saveSyncedSettings } from '../../storage/repo'
+import { ExtraRefsHost } from '../components/ExtraRefsHost'
 import { HighlightedContext } from '../components/HighlightedContext'
+import { vocabUIConfigSignal, type JumpToSourceState } from '../config'
 import {
   entriesSignal,
   playAudioUrl,
@@ -31,12 +34,25 @@ import {
   wordbooksSignal
 } from '../state'
 
-interface ReviewPageProps {
+export interface ReviewPageProps {
   initialWordbookId?: string
+  renderExtraRefs?: (occurrence: Occurrence) => ComponentChildren
+  onJumpToSource?: (occurrence: Occurrence) => void
+  getJumpToSourceState?: (occurrence: Occurrence) => JumpToSourceState | null
 }
 
-export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
+export function ReviewPage({
+  initialWordbookId,
+  renderExtraRefs,
+  onJumpToSource,
+  getJumpToSourceState
+}: ReviewPageProps) {
   const { lang: uiLang, m } = useI18n()
+  const uiConfig = vocabUIConfigSignal.value
+  const effectiveRenderExtraRefs = renderExtraRefs ?? uiConfig.renderExtraRefs
+  const effectiveOnJumpToSource = onJumpToSource ?? uiConfig.onJumpToSource
+  const effectiveGetJumpToSourceState =
+    getJumpToSourceState ?? uiConfig.getJumpToSourceState
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
   const settings = settingsSignal.value
@@ -427,30 +443,73 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
         </div>
 
         {/* Current occurrence */}
-        {currentOcc && (
-          <div class="card stack-sm" style="background: var(--surface-subtle)">
-            {currentOcc.source.label && (
-              <div>
-                <span class="badge badge-primary">{currentOcc.source.label}</span>
+        {currentOcc && (() => {
+          const jumpState =
+            currentOcc.source.kind === 'external' && effectiveOnJumpToSource
+              ? effectiveGetJumpToSourceState
+                ? effectiveGetJumpToSourceState(currentOcc)
+                : {}
+              : null
+          return (
+            <div class="card stack-sm" style="background: var(--surface-subtle)">
+              {(currentOcc.source.label ||
+                (currentOcc.source.kind === 'external' &&
+                  effectiveOnJumpToSource &&
+                  jumpState !== null)) && (
+                <div class="row-between">
+                  <div class="row">
+                    {currentOcc.source.label && (
+                      <span class="badge badge-primary">
+                        {currentOcc.source.label}
+                      </span>
+                    )}
+                  </div>
+                  {currentOcc.source.kind === 'external' &&
+                    effectiveOnJumpToSource &&
+                    jumpState !== null && (
+                      <div class="row">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          disabled={Boolean(jumpState.disabled)}
+                          title={jumpState.reason}
+                          onClick={() => effectiveOnJumpToSource(currentOcc)}
+                        >
+                          {m.jumpToSourceBtn}
+                        </button>
+                        {jumpState.disabled && jumpState.reason && (
+                          <span class="small muted">{jumpState.reason}</span>
+                        )}
+                      </div>
+                    )}
+                </div>
+              )}
+              <div style="line-height: 1.7">
+                <HighlightedContext
+                  context={currentOcc.context}
+                  ranges={currentOcc.ranges}
+                />
               </div>
-            )}
-            <div style="line-height: 1.7">
-              <HighlightedContext
-                context={currentOcc.context}
-                ranges={currentOcc.ranges}
-              />
+              {currentOcc.translation && (
+                <div class="small muted">{currentOcc.translation}</div>
+              )}
+              {currentOcc.source.kind === 'external' &&
+                effectiveRenderExtraRefs && (
+                  <ExtraRefsHost
+                    key={currentOcc.id}
+                    occurrence={currentOcc}
+                    renderExtraRefs={effectiveRenderExtraRefs}
+                  />
+                )}
+              {currentOcc.note && (
+                <div class="small">
+                  {m.notePrefix}
+                  {currentOcc.note}
+                </div>
+              )}
             </div>
-            {currentOcc.translation && (
-              <div class="small muted">{currentOcc.translation}</div>
-            )}
-            {currentOcc.note && (
-              <div class="small">
-                {m.notePrefix}
-                {currentOcc.note}
-              </div>
-            )}
-          </div>
-        )}
+          )
+        })()}
 
         {/* All occurrences collapsible */}
         {activeOccurrences.length > 1 && (
@@ -467,27 +526,77 @@ export function ReviewPage({ initialWordbookId }: ReviewPageProps) {
             </button>
             {expandAllOccs && (
               <div class="stack-sm">
-                {activeOccurrences.map((occ) => (
-                  <div key={occ.id} class="card stack-sm" style="padding: 10px 12px">
-                    {occ.source.label && (
-                      <span class="badge" style="align-self: flex-start">
-                        {occ.source.label}
-                      </span>
-                    )}
-                    <div class="small">
-                      <HighlightedContext context={occ.context} ranges={occ.ranges} />
-                    </div>
-                    {occ.translation && (
-                      <div class="small muted">{occ.translation}</div>
-                    )}
-                    {occ.note && (
+                {activeOccurrences.map((occ) => {
+                  const occJumpState =
+                    occ.source.kind === 'external' && effectiveOnJumpToSource
+                      ? effectiveGetJumpToSourceState
+                        ? effectiveGetJumpToSourceState(occ)
+                        : {}
+                      : null
+                  return (
+                    <div
+                      key={occ.id}
+                      class="card stack-sm"
+                      style="padding: 10px 12px"
+                    >
+                      {(occ.source.label ||
+                        (occ.source.kind === 'external' &&
+                          effectiveOnJumpToSource &&
+                          occJumpState !== null)) && (
+                        <div class="row-between">
+                          <div class="row">
+                            {occ.source.label && (
+                              <span class="badge">{occ.source.label}</span>
+                            )}
+                          </div>
+                          {occ.source.kind === 'external' &&
+                            effectiveOnJumpToSource &&
+                            occJumpState !== null && (
+                              <div class="row">
+                                <button
+                                  type="button"
+                                  class="btn btn-sm"
+                                  disabled={Boolean(occJumpState.disabled)}
+                                  title={occJumpState.reason}
+                                  onClick={() => effectiveOnJumpToSource(occ)}
+                                >
+                                  {m.jumpToSourceBtn}
+                                </button>
+                                {occJumpState.disabled && occJumpState.reason && (
+                                  <span class="small muted">
+                                    {occJumpState.reason}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                        </div>
+                      )}
                       <div class="small">
-                        {m.notePrefix}
-                        {occ.note}
+                        <HighlightedContext
+                          context={occ.context}
+                          ranges={occ.ranges}
+                        />
                       </div>
-                    )}
-                  </div>
-                ))}
+                      {occ.translation && (
+                        <div class="small muted">{occ.translation}</div>
+                      )}
+                      {occ.source.kind === 'external' &&
+                        effectiveRenderExtraRefs && (
+                          <ExtraRefsHost
+                            key={occ.id}
+                            occurrence={occ}
+                            renderExtraRefs={effectiveRenderExtraRefs}
+                          />
+                        )}
+                      {occ.note && (
+                        <div class="small">
+                          {m.notePrefix}
+                          {occ.note}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>

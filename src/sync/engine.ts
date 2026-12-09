@@ -46,7 +46,34 @@ const VISIBILITY_PULL_INTERVAL_MS = 5 * 60 * 1000
 const RETRY_BACKOFF_MS = [30_000, 120_000, 600_000]
 const MAX_CONFLICT_RETRIES = 3
 
-function isManagedPath(path: string): boolean {
+export interface SyncPushResult {
+  content: string | null
+  summaryLabel?: string
+}
+
+export interface SyncFileExtension {
+  id: string
+  priority?: number
+  match: (path: string) => boolean
+  getInitialPaths?: () => Promise<string[]> | string[]
+  pullAndMerge: (path: string, remoteData: unknown, now: number) => Promise<void>
+  onRemoteDelete?: (path: string, now: number) => Promise<void>
+  serializeForPush: (
+    path: string,
+    ctx: { remoteExists: boolean; now: number }
+  ) => Promise<SyncPushResult | undefined>
+}
+
+const syncFileExtensions = new Map<string, SyncFileExtension>()
+
+export function registerSyncFileExtension(ext: SyncFileExtension): () => void {
+  syncFileExtensions.set(ext.id, ext)
+  return () => {
+    syncFileExtensions.delete(ext.id)
+  }
+}
+
+function isBuiltinManagedPath(path: string): boolean {
   if (
     path === PATH_WORDBOOK_INDEX ||
     path === PATH_SETTINGS ||
@@ -57,12 +84,30 @@ function isManagedPath(path: string): boolean {
   return /^wordbooks\/[^/]+\.json$/.test(path)
 }
 
+function findSyncExtension(path: string): SyncFileExtension | undefined {
+  for (const ext of syncFileExtensions.values()) {
+    if (ext.match(path)) return ext
+  }
+  return undefined
+}
+
+function isManagedPath(path: string): boolean {
+  return isBuiltinManagedPath(path) || findSyncExtension(path) !== undefined
+}
+
+function getPathPullPriority(path: string): number {
+  if (path === PATH_WORDBOOK_INDEX) return 10
+  if (isBuiltinManagedPath(path)) return 15
+  const ext = findSyncExtension(path)
+  return ext?.priority ?? 100
+}
+
 function isConfigured(local: DeviceLocal): boolean {
   const { owner, repo, token } = local.github
   return Boolean(owner.trim() && repo.trim() && token.trim())
 }
 
-function prettyJson(data: unknown): string {
+export function prettyJson(data: unknown): string {
   return JSON.stringify(data, null, 2) + '\n'
 }
 
@@ -342,11 +387,25 @@ class SyncEngine {
       if (head.emptyRepo) {
         const initialOutbox = await getOutboxPaths()
         const wbs = await getAllWordbooks(true)
-        const allPaths = [
-          PATH_SETTINGS,
-          PATH_USAGE,
-          ...wbs.filter((wb) => !wb.deleted).map((wb) => wordbookFilePath(wb.id))
-        ]
+        const extraInitPaths: string[] = []
+        for (const ext of syncFileExtensions.values()) {
+          if (ext.getInitialPaths) {
+            const extPaths = await ext.getInitialPaths()
+            for (const p of extPaths) {
+              if (p && !isBuiltinManagedPath(p)) {
+                extraInitPaths.push(p)
+              }
+            }
+          }
+        }
+        const allPaths = Array.from(
+          new Set([
+            PATH_SETTINGS,
+            PATH_USAGE,
+            ...wbs.filter((wb) => !wb.deleted).map((wb) => wordbookFilePath(wb.id)),
+            ...extraInitPaths
+          ])
+        )
         const alreadyPending = new Set(initialOutbox.map((item) => item.path))
         // Keep the initial batch queued if the index succeeds but the batch fails.
         await enqueueOutbox(allPaths.filter((path) => !alreadyPending.has(path)))
@@ -388,15 +447,78 @@ class SyncEngine {
         return
       }
 
-      // 1. Pull changed remote files
+      // 1. Pull changed remote files sorted by priority
       const tree = await getRecursiveTree(cfg, head.commitSha)
       const changedRemotePaths = Object.entries(tree.blobShas)
         .filter(([path, sha]) => isManagedPath(path) && local.syncedShas[path] !== sha)
         .map(([path]) => path)
+        .sort(
+          (a, b) =>
+            getPathPullPriority(a) - getPathPullPriority(b) || a.localeCompare(b)
+        )
 
       let dataChanged = false
       if (changedRemotePaths.length > 0) {
         await this.pullChangedFiles(cfg, changedRemotePaths, tree.blobShas)
+        dataChanged = true
+      }
+
+      // 1b. Detect managed files previously synced that were removed from remote tree
+      local = await getDeviceLocal()
+      const deletedRemotePaths = Object.keys(local.syncedShas)
+        .filter((path) => isManagedPath(path) && !(path in tree.blobShas))
+        .sort(
+          (a, b) =>
+            getPathPullPriority(a) - getPathPullPriority(b) || a.localeCompare(b)
+        )
+
+      if (deletedRemotePaths.length > 0) {
+        const delNow = Date.now()
+        const db = await getDB()
+        for (const path of deletedRemotePaths) {
+          if (
+            path.startsWith('wordbooks/') &&
+            path.endsWith('.json') &&
+            path !== PATH_WORDBOOK_INDEX
+          ) {
+            const wbId = path.slice('wordbooks/'.length, -'.json'.length)
+            const wb = await db.get('wordbooks', wbId)
+            if (!wb || wb.deleted) {
+              const wbEntries = await getEntriesByWordbook(wbId, false)
+              if (wbEntries.length > 0) {
+                const entryTx = db.transaction('entries', 'readwrite')
+                for (const entry of wbEntries) {
+                  const maxOccTs = entry.occurrences.reduce(
+                    (m, o) => Math.max(m, o.updatedAt, o.deletedAt ?? 0, o.createdAt),
+                    0
+                  )
+                  await entryTx.store.put({
+                    ...entry,
+                    deleted: true,
+                    deletedAt: Math.max(
+                      wb?.deletedAt ?? delNow,
+                      delNow,
+                      entry.metaUpdatedAt + 1,
+                      entry.card.updatedAt + 1,
+                      maxOccTs + 1
+                    )
+                  })
+                }
+                await entryTx.done
+              }
+            }
+          } else {
+            const ext = findSyncExtension(path)
+            if (ext?.onRemoteDelete) {
+              await ext.onRemoteDelete(path, delNow)
+            }
+          }
+        }
+        local = await updateDeviceLocal((current) => {
+          for (const path of deletedRemotePaths) {
+            delete current.syncedShas[path]
+          }
+        })
         dataChanged = true
       }
 
@@ -471,6 +593,37 @@ class SyncEngine {
             await tx.store.put(wb)
           }
           await tx.done
+
+          const deletedWbs = merged.filter((wb) => wb.deleted)
+          if (deletedWbs.length > 0) {
+            const entryTx = db.transaction('entries', 'readwrite')
+            for (const wb of deletedWbs) {
+              const wbEntries = await entryTx.store
+                .index('wordbookId')
+                .getAll(wb.id)
+              for (const entry of wbEntries) {
+                if (!entry.deleted) {
+                  const maxOccTs = entry.occurrences.reduce(
+                    (m, o) =>
+                      Math.max(m, o.updatedAt, o.deletedAt ?? 0, o.createdAt),
+                    0
+                  )
+                  await entryTx.store.put({
+                    ...entry,
+                    deleted: true,
+                    deletedAt: Math.max(
+                      wb.deletedAt ?? now,
+                      now,
+                      entry.metaUpdatedAt + 1,
+                      entry.card.updatedAt + 1,
+                      maxOccTs + 1
+                    )
+                  })
+                }
+              }
+            }
+            await entryTx.done
+          }
         }
       } else if (path === PATH_SETTINGS) {
         const remoteSettings = parsed as SyncedSettings
@@ -509,6 +662,11 @@ class SyncEngine {
             await tx.store.put(entry)
           }
           await tx.done
+        }
+      } else {
+        const ext = findSyncExtension(path)
+        if (ext) {
+          await ext.pullAndMerge(path, parsed, now)
         }
       }
 
@@ -561,6 +719,25 @@ class SyncEngine {
           const payload: WordbookDataFile = { wordbookId: wbId, entries }
           changes.push({ path, content: prettyJson(payload) })
           summaryLabels.push(`wordbook-${wbId.slice(0, 6)}`)
+        }
+      } else {
+        const ext = findSyncExtension(path)
+        if (ext) {
+          const res = await ext.serializeForPush(path, {
+            remoteExists: Boolean(remoteShas[path]),
+            now: Date.now()
+          })
+          if (res && res.content !== undefined) {
+            if (res.content === null) {
+              if (remoteShas[path]) {
+                changes.push({ path, content: null })
+                summaryLabels.push(res.summaryLabel || `delete-${ext.id}`)
+              }
+            } else {
+              changes.push({ path, content: res.content })
+              summaryLabels.push(res.summaryLabel || ext.id)
+            }
+          }
         }
       }
     }
