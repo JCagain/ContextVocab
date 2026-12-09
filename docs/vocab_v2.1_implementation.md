@@ -76,3 +76,8 @@
   - `tests/mw.test.ts`：13/13 通过（含新增 `getEntryAudioUrl` 4 项及 `parseMwResponse` `uros`/`vrs` 音频提取 2 项）
   - 其余 8 个测试文件（`github` 6、`tokenize` 5、`review` 8、`merge` 7、`csv` 3、`external-source` 1、`extensions` 10、`wordshk` 4）全部保持通过。
 - `npm.cmd run build`（`tsc --noEmit && vite build`）：退出码 `0`，生成 `dist/index.html`、`dist/manifest.webmanifest`、`dist/sw.js`（PWA precache 13 entries）。
+
+### 4. 提交状态
+
+- **v2.1.1 实现提交**：`7860e0c059eb6259e4d76a674c9b926f1ef45d1b`。
+- **版本标签**：`v2.1.1`。
