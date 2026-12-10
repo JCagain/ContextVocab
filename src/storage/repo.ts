@@ -1,6 +1,7 @@
 import type { IDBPDatabase, IDBPObjectStore } from 'idb'
 import {
   createDefaultSettings,
+  CURRENT_SYNC_SCHEMA_VERSION,
   DAILY_MW_HARD_LIMIT,
   getEntryLang,
   getWordbookLang,
@@ -138,8 +139,22 @@ function createDeviceLocal(): DeviceLocal {
     github: { owner: '', repo: '', token: '', branch: 'main' },
     syncedShas: {},
     lastPullAt: 0,
-    lastPushAt: 0
+    lastPushAt: 0,
+    syncSchemaVersion: CURRENT_SYNC_SCHEMA_VERSION
   }
+}
+
+async function promoteAutoWordbook(wordbookId: string): Promise<boolean> {
+  const local = await getDeviceLocal()
+  if (!local.autoWordbookIds?.includes(wordbookId)) {
+    return false
+  }
+  await updateDeviceLocal((current) => {
+    current.autoWordbookIds = (current.autoWordbookIds ?? []).filter(
+      (id) => id !== wordbookId
+    )
+  })
+  return true
 }
 
 export async function getDeviceLocal(): Promise<DeviceLocal> {
@@ -283,6 +298,7 @@ export async function updateWordbook(
     description: description?.trim() || undefined,
     updatedAt: Date.now()
   }
+  await promoteAutoWordbook(id)
   await saveWordbook(updated, true)
   return updated
 }
@@ -290,15 +306,35 @@ export async function updateWordbook(
 export async function deleteWordbook(id: string): Promise<void> {
   const current = await getWordbook(id)
   if (!current) return
-  const now = Math.max(Date.now(), current.updatedAt + 1)
-  const tombstoned: WordbookMeta = {
-    ...current,
-    deleted: true,
-    deletedAt: now
-  }
+  const local = await getDeviceLocal()
+  const isAuto = Boolean(local.autoWordbookIds?.includes(id))
   try {
     const db = await getDB()
     const entries = await db.getAllFromIndex('entries', 'wordbookId', id)
+    if (isAuto) {
+      if (entries.length === 0) {
+        const tx = db.transaction('wordbooks', 'readwrite')
+        await tx.store.delete(id)
+        await tx.done
+        await updateDeviceLocal((curr) => {
+          curr.autoWordbookIds = (curr.autoWordbookIds ?? []).filter(
+            (x) => x !== id
+          )
+        })
+        return
+      }
+      await updateDeviceLocal((curr) => {
+        curr.autoWordbookIds = (curr.autoWordbookIds ?? []).filter(
+          (x) => x !== id
+        )
+      })
+    }
+    const now = Math.max(Date.now(), current.updatedAt + 1)
+    const tombstoned: WordbookMeta = {
+      ...current,
+      deleted: true,
+      deletedAt: now
+    }
     const tx = db.transaction(['wordbooks', 'entries'], 'readwrite')
     await tx.objectStore('wordbooks').put(tombstoned)
     for (const entry of entries) {
@@ -339,7 +375,23 @@ export async function ensureDefaultWordbook(
   const finalName = nameTaken
     ? `${baseName} (${lang === 'yue' ? '粵' : 'EN'})`
     : baseName
-  return createWordbook(finalName, undefined, lang)
+  const now = Date.now()
+  const wb: WordbookMeta = {
+    id: crypto.randomUUID(),
+    name: finalName,
+    kind: 'manual',
+    lang,
+    createdAt: now,
+    updatedAt: now
+  }
+  await saveWordbook(wb, false)
+  await updateDeviceLocal((local) => {
+    const ids = local.autoWordbookIds ?? []
+    if (!ids.includes(wb.id)) {
+      local.autoWordbookIds = [...ids, wb.id]
+    }
+  })
+  return wb
 }
 
 // --- Entries ---
@@ -588,8 +640,14 @@ export async function saveEntry(
       }
     }
     await db.put('entries', entry)
+    const promoted = !entry.deleted
+      ? await promoteAutoWordbook(entry.wordbookId)
+      : false
     if (syncOutbox) {
-      await enqueueOutbox([wordbookFilePath(entry.wordbookId)])
+      const paths = promoted
+        ? [PATH_WORDBOOK_INDEX, wordbookFilePath(entry.wordbookId)]
+        : [wordbookFilePath(entry.wordbookId)]
+      await enqueueOutbox(paths)
     }
   } catch (err) {
     notifyIfStorageFatal(err)
@@ -760,10 +818,18 @@ export async function moveEntryToWordbook(
     await tx.store.put(deletedSource)
     await tx.store.put(resultEntry)
     await tx.done
-    await enqueueOutbox([
-      wordbookFilePath(source.wordbookId),
-      wordbookFilePath(targetWordbookId)
-    ])
+    const promoted = await promoteAutoWordbook(targetWordbookId)
+    const outboxPaths = promoted
+      ? [
+          PATH_WORDBOOK_INDEX,
+          wordbookFilePath(source.wordbookId),
+          wordbookFilePath(targetWordbookId)
+        ]
+      : [
+          wordbookFilePath(source.wordbookId),
+          wordbookFilePath(targetWordbookId)
+        ]
+    await enqueueOutbox(outboxPaths)
     return resultEntry
   } catch (err) {
     notifyIfStorageFatal(err)
@@ -946,16 +1012,33 @@ export async function importDataBundle(bundle: ExportBundle): Promise<void> {
     throw new Error('导入文件格式不正确，请选择本工具导出的 JSON 备份文件。')
   }
 
-  const [localWbs, localEntries, localSettings, localUsage] = await Promise.all([
-    getAllWordbooks(true),
-    getAllEntries(true),
-    getSyncedSettings(),
-    getAllUsage()
-  ])
+  const [localWbs, localEntries, localSettings, localUsage, deviceLocal] =
+    await Promise.all([
+      getAllWordbooks(true),
+      getAllEntries(true),
+      getSyncedSettings(),
+      getAllUsage(),
+      getDeviceLocal()
+    ])
+
+  const autoSet = new Set(deviceLocal.autoWordbookIds ?? [])
+  const entryWbIds = new Set(localEntries.map((e) => e.wordbookId))
+  const discardedAutoIds = new Set<string>()
+  const filteredLocalWbs =
+    bundle.wordbooks.length > 0 && autoSet.size > 0
+      ? localWbs.filter((wb) => {
+          if (autoSet.has(wb.id) && !wb.deleted && !entryWbIds.has(wb.id)) {
+            discardedAutoIds.add(wb.id)
+            return false
+          }
+          return true
+        })
+      : localWbs
+  const importedWbIds = new Set(bundle.wordbooks.map((wb) => wb.id))
 
   const merged = mergeExportBundles(
     {
-      wordbooks: localWbs,
+      wordbooks: filteredLocalWbs,
       entries: localEntries,
       settings: localSettings,
       usage: localUsage
@@ -1018,6 +1101,15 @@ export async function importDataBundle(bundle: ExportBundle): Promise<void> {
     }
 
     await enqueueOutbox(Array.from(affectedPaths))
+    if (discardedAutoIds.size > 0 || importedWbIds.size > 0) {
+      await updateDeviceLocal((curr) => {
+        if (curr.autoWordbookIds?.length) {
+          curr.autoWordbookIds = curr.autoWordbookIds.filter(
+            (id) => !discardedAutoIds.has(id) && !importedWbIds.has(id)
+          )
+        }
+      })
+    }
   } catch (err) {
     notifyIfStorageFatal(err)
     throw err

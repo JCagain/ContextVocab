@@ -1,6 +1,6 @@
 # 语境生词与背词工具 - 产品规格说明书
 
-> **版本说明**：第 0–11 章为 `v1.0.0` 初始基线规格原文，完整保留未作改写；第 12 章为已发布 `v2.0.0` 版本变动，第 13 章为面向多语对照阅读（`web_specs.md`）的 `v2.1.0` 包导出与宿主扩展变动，第 14 章为 `v2.1.1` 单词本生词列表与详情页英语发音补齐变动（凡新增或调整之处均以最新对应版本章节为准）。
+> **版本说明**：第 0–11 章为 `v1.0.0` 初始基线规格原文，完整保留未作改写；第 12 章为已发布 `v2.0.0` 版本变动，第 13 章为面向多语对照阅读（`web_specs.md`）的 `v2.1.0` 包导出与宿主扩展变动，第 14 章为 `v2.1.1` 单词本生词列表与详情页英语发音补齐变动，第 15 章为 `v2.1.2` 多端首次同步不重复建本、索引清理已删单词本与远端拉取防缓存加固变动（凡新增或调整之处均以最新对应版本章节为准）。
 
 ## 0. 概述
 
@@ -1060,3 +1060,42 @@ export function batchUpdateOccurrences(
 
 * **`tests/mw.test.ts`**：覆盖 `getEntryAudioUrl`（无义项回退首条、按未删除 `occurrences[].senses` 优先匹配、匹配项无音频回退、粤语及无音频词条返回 `undefined`）与 `parseMwResponse` `uros`/`vrs` 音频提取。
 * **构建与回归**：`npm run typecheck`、`npm test`、`npm run build` 全部通过；既有多语对照阅读（`v2.1.0`）扩展口与独立 PWA 功能零回归。
+
+---
+
+## 15. `v2.1.2` 版本变动规格（多端首次同步不重复建本、索引清理已删单词本与远端拉取防缓存加固）
+
+### 15.1 本机默认单词本占位符生命周期（`core/types.ts`、`storage/repo.ts`、`HomePage.tsx`、`SettingsPage.tsx`）
+
+1. **`DeviceLocal` 新增本地状态字段**：
+   * `autoWordbookIds?: string[]`：记录由 `ensureDefaultWordbook` 自动生成的空白默认单词本占位 ID；
+   * `syncedWordbookIds?: string[]`：记录上次与远端 `wordbooks/index.json` 同步时已确认的活动单词本 ID 集合；
+   * `syncSchemaVersion?: number`（当前常量 `CURRENT_SYNC_SCHEMA_VERSION = 2`）：用于旧版浏览器一次性迁移。
+2. **空白占位本不入库同步队列**：
+   * `ensureDefaultWordbook()` 仅写本机 `wordbooks` 并登记至 `DeviceLocal.autoWordbookIds`，**不再写入 `outbox`**；
+   * 仅当用户对占位本执行**保存词条（`saveEntry` / `moveEntryToWordbook`）**、**重命名/编辑描述（`updateWordbook`）**或**空仓库首次初始化**时，占位本才晋升为正式单词本并入队同步；
+   * 新设备在未产生实质内容前配置同一 GitHub 仓库并同步时，拉取远端非空 `wordbooks/index.json`（或导入备份 `importDataBundle`）自动丢弃未晋升的空白占位本，不向远端回推空「默认单词本」；
+   * 删除未晋升且无词条的占位本时直接从本地硬删除，不产生墓碑与 `outbox`；`HomePage` 删本与 `SettingsPage` 清空本机数据后调用 `refreshAppState(false)`，避免立即重建默认本。
+
+### 15.2 `wordbooks/index.json` 清理已删单词本与同步删本感知（`sync/engine.ts`）
+
+1. **推送清理**：`pushPaths` 序列化 `wordbooks/index.json` 时仅写入**未删除且非空白占位**的活动单词本列表（不再在 `index.json` 中长期保留 `deleted: true` 墓碑对象）；提交成功且包含 `wordbooks/index.json` 时同步更新 `syncedWordbookIds` 并清理已推送完毕的本地单词本墓碑记录；同时对单本 `wordbooks/<id>.json` 在推送前通过 `mergeEntries(..., [], now)` 清理过期词条墓碑。
+2. **拉取删本感知**：拉取 `wordbooks/index.json` 时，对比本机非占位单词本与 `remoteWordbooks`：
+   * 若某单词本曾存在于 `syncedWordbookIds`（或旧版通过 `syncedShas` 推断已同步）但已从远端 `wordbooks/index.json` 移除，且本地未再修改/重建，则判定为远端已删除，移除本地单词本记录并将本地关联词条标为 `deleted: true`；
+   * 若本机在离线期间新建了未同步的单词本（不在旧 `syncedWordbookIds` 中），仍保留并与远端合并；
+   * 仍向下兼容远端历史遗留的 `deleted: true` 项（拉取时照常执行墓碑合并与词条清理，并在后续推送索引时自动剔除）。
+
+### 15.3 远端拉取防缓存、SHA 迁移与手写 JSON 容错校验（`sync/github.ts`、`sync/engine.ts`、`SettingsPage.tsx`）
+
+1. **禁止 GitHub API HTTP 缓存污染**：`ghFetch` 统一显式设置 `cache: 'no-store'`；`getRawFileContent(cfg, path, ref?)` 支持传入当前 `head.commitSha` 作为 `?ref=` 参数，避免分支引用缓存在 `max-age=60` 期间拉取到旧文件内容却写入新 `blobSha`。
+2. **仓库配置变更重置与一次性 Schema 迁移**：
+   * 在设置页切换 `owner` / `repo` / `branch` 时清空 `syncedShas`、`syncedWordbookIds`、`lastPullAt`、`lastPushAt`；
+   * `syncSchemaVersion < 2` 且 `lastPullAt > 0` 的存量设备在首次同步时先基于旧状态推断 `syncedWordbookIds` 并清理内置路径 `syncedShas`（保留扩展/非托管路径 `syncedShas`），从而自动重新校验并拉取此前可能被缓存污染的 `wordbooks/index.json` 与单词本文件。
+3. **严格错误上浮与手写/外部上传 JSON 兼容**：
+   * 移除 `pullChangedFiles` 对 `JSON.parse` 异常及非法格式的静默跳过；`parseRemoteWordbookIndex` 与 `parseRemoteWordbookData` 校验必备数组及 `id` / `name` / `key`，格式异常时抛出明确中文错误并将同步状态置为 `error`（不写入 `syncedShas`）；
+   * 对手动编写或导入的 `wordbooks/index.json` 与 `wordbooks/<id>.json` 自动补全缺省字段（`kind`、`status`、`query`、`occurrences`、`card`）并兼容毫秒时间戳与 ISO 时间字符串。
+
+### 15.4 `v2.1.2` 验收标准
+
+* **`tests/sync-wordbooks.test.ts`**：覆盖新设备默认占位本不重复创建、词条/编辑晋升、删本后 `index.json` 彻底移除且不复活、双端并发删本与改名合并、旧版 `deleted: true` 兼容、一次性 `syncSchemaVersion` 迁移、手动上传单词本含缺省字段/ISO 时间拉取及 `cache: 'no-store'` + `?ref=commitSha` 校验、非法 JSON 报错且不污染 `syncedShas`。
+* **构建与回归**：`npm run typecheck`、`npm test`、`npm run build` 全部通过。

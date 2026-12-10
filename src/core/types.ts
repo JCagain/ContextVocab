@@ -157,7 +157,12 @@ export interface DeviceLocal {
   lastPushAt: number
   mwQuotaBlockedDate?: string
   mwCollegiateQuotaBlockedDate?: string
+  autoWordbookIds?: string[]
+  syncedWordbookIds?: string[]
+  syncSchemaVersion?: number
 }
+
+export const CURRENT_SYNC_SCHEMA_VERSION = 2
 
 export interface UsageRecord {
   date: string

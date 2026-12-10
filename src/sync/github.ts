@@ -40,6 +40,7 @@ async function ghFetch(
 ): Promise<Response> {
   try {
     return await fetch(url, {
+      cache: 'no-store',
       ...init,
       headers: authHeaders(token, extraHeaders)
     })
@@ -173,16 +174,18 @@ export async function getRecursiveTree(
 
 export async function getRawFileContent(
   cfg: GitHubConfig,
-  path: string
+  path: string,
+  ref?: string
 ): Promise<string> {
   const encodedPath = path
     .split('/')
     .map((seg) => encodeURIComponent(seg))
     .join('/')
+  const targetRef = ref || cfg.branch
   const res = await ghFetch(
     `${API_BASE}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
       cfg.repo
-    )}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch)}`,
+    )}/contents/${encodedPath}?ref=${encodeURIComponent(targetRef)}`,
     cfg.token,
     {},
     { Accept: 'application/vnd.github.raw+json' }

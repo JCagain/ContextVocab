@@ -77,7 +77,7 @@ export function HomePage() {
     const name = deletingWb.name
     await deleteWordbook(deletingWb.id)
     setDeletingWb(null)
-    await refreshAppState(true)
+    await refreshAppState(false)
     showToast(m.wbDeletedToast(name))
   }
 

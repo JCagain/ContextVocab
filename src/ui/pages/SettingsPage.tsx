@@ -41,7 +41,7 @@ import {
   wordbooksSignal
 } from '../state'
 
-const APP_VERSION = '2.1.1'
+const APP_VERSION = '2.1.2'
 
 export interface SettingsPageProps {
   renderExtraAppearance?: () => ComponentChildren
@@ -156,7 +156,17 @@ export function SettingsPage({
         }
       }
       await updateDeviceLocal((local) => {
+        const repoChanged =
+          local.github.owner.trim() !== github.owner ||
+          local.github.repo.trim() !== github.repo ||
+          (local.github.branch || 'main') !== github.branch
         local.github = github
+        if (repoChanged) {
+          local.syncedShas = {}
+          local.syncedWordbookIds = undefined
+          local.lastPullAt = 0
+          local.lastPushAt = 0
+        }
       })
       await syncEngine.refreshStatus()
       if (action === 'test') {
@@ -317,7 +327,7 @@ export function SettingsPage({
   const handleClearLocal = async () => {
     await clearAllLocalData()
     setConfirmClear(false)
-    await refreshAppState(true)
+    await refreshAppState(false)
     await syncEngine.refreshStatus()
     showToast(m.clearedLocalToast)
   }
