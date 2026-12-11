@@ -28,7 +28,7 @@ initRouter()
 
 const root = document.getElementById('app')
 if (root) {
-  render(<App onApplyPwaUpdate={() => applyPwaUpdate()} />, root)
+  const onUpdate = () => applyPwaUpdate()
+  render(<App loading onApplyPwaUpdate={onUpdate} />, root)
+  void bootstrapVocab().then(() => render(<App onApplyPwaUpdate={onUpdate} />, root))
 }
-
-void bootstrapVocab()

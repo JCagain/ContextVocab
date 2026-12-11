@@ -7,6 +7,7 @@ import {
   StorageUnavailableError,
   verifyStorageReady
 } from '../storage/db'
+import { repairLocalData } from '../storage/repo'
 import { syncEngine } from '../sync/engine'
 import { configureVocabUI, type VocabUIConfig } from './config'
 import { setCustomNavigate, type Route } from './router'
@@ -49,6 +50,8 @@ export async function bootstrapVocab(
   try {
     await verifyStorageReady()
 
+    await repairLocalData()
+
     // Request persistent storage on startup
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
       void navigator.storage.persist().catch(() => {
@@ -65,14 +68,16 @@ export async function bootstrapVocab(
       })
 
       syncEngine.onRemoteDataApplied(() => {
-        void refreshAppState()
+        void refreshAppState().catch((err) => {
+          console.error('refreshAppState failed', err)
+          showToast(err instanceof Error ? err.message : getMessages().initStorageFail)
+        })
       })
     }
 
+    await syncEngine.refreshStatus()
     if (options?.startSync !== false) {
       syncEngine.start()
-    } else {
-      await syncEngine.refreshStatus()
     }
 
     if (options?.autoBackfill !== false) {

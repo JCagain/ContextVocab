@@ -1,6 +1,11 @@
 import type { Messages } from './zh'
 
 export const en: Messages = {
+  pageErrorTitle: 'This page failed to render',
+  pageErrorRetry: 'Retry',
+  pageErrorReload: 'Reload',
+  pageErrorHint:
+    'Please screenshot this error message so the problem can be diagnosed.',
   // App & Meta
   appTitle: 'ContextVocab',
   fatalStorageTitle: 'Local Storage Unavailable',
@@ -41,6 +46,7 @@ export const en: Messages = {
   navSettings: 'Settings',
   syncUnconfigured: 'Sync Off',
   syncSynced: 'Synced',
+  syncAwaitingFirst: 'Awaiting first sync',
   syncSyncing: 'Syncing…',
   syncPending: (n: number) => `${n} Pending`,
   syncOffline: 'Offline',

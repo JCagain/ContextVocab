@@ -162,7 +162,8 @@ export interface DeviceLocal {
   syncSchemaVersion?: number
 }
 
-export const CURRENT_SYNC_SCHEMA_VERSION = 2
+// Re-read files that v2 could mark as applied before their book was indexed.
+export const CURRENT_SYNC_SCHEMA_VERSION = 3
 
 export interface UsageRecord {
   date: string

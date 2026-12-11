@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n'
+import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import { AddPage } from './pages/AddPage'
@@ -12,9 +13,10 @@ import { fatalStorageErrorSignal } from './state'
 
 interface AppProps {
   onApplyPwaUpdate: () => void
+  loading?: boolean
 }
 
-export function App({ onApplyPwaUpdate }: AppProps) {
+export function App({ onApplyPwaUpdate, loading }: AppProps) {
   const { m } = useI18n()
   const fatalErr = fatalStorageErrorSignal.value
   if (fatalErr) {
@@ -40,16 +42,22 @@ export function App({ onApplyPwaUpdate }: AppProps) {
       <TopBar onApplyPwaUpdate={onApplyPwaUpdate} />
       <Toast />
       <main class="main-container">
-        {route.page === 'home' && <HomePage />}
-        {route.page === 'add' && <AddPage />}
-        {route.page === 'wordbook' && (
-          <WordbookPage wordbookId={route.wordbookId} />
+        {loading ? (
+          <p role="status">{m.loading}</p>
+        ) : (
+          <PageErrorBoundary key={JSON.stringify(route)}>
+            {route.page === 'home' && <HomePage />}
+            {route.page === 'add' && <AddPage />}
+            {route.page === 'wordbook' && (
+              <WordbookPage wordbookId={route.wordbookId} />
+            )}
+            {route.page === 'entry' && <EntryDetailPage entryId={route.entryId} />}
+            {route.page === 'review' && (
+              <ReviewPage initialWordbookId={route.wordbookId} />
+            )}
+            {route.page === 'settings' && <SettingsPage />}
+          </PageErrorBoundary>
         )}
-        {route.page === 'entry' && <EntryDetailPage entryId={route.entryId} />}
-        {route.page === 'review' && (
-          <ReviewPage initialWordbookId={route.wordbookId} />
-        )}
-        {route.page === 'settings' && <SettingsPage />}
       </main>
     </div>
   )

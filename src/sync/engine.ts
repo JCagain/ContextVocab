@@ -4,17 +4,18 @@ import {
   mergeUsage,
   mergeWordbooks
 } from '../core/merge'
-import { createInitialCardState } from '../core/review'
+import {
+  isPlainRecord,
+  normalizeEntry,
+  normalizeLocalEntry,
+  normalizeSettings,
+  normalizeWordbookMeta
+} from '../core/normalize'
 import {
   CURRENT_SYNC_SCHEMA_VERSION,
-  type CardState,
   type DeviceLocal,
   type Entry,
-  type EntryStatus,
-  type Occurrence,
-  type OccurrenceSource,
   type SyncStatusInfo,
-  type SyncedSettings,
   type UsageFile,
   type WordbookDataFile,
   type WordbookIndexFile,
@@ -120,137 +121,6 @@ export function prettyJson(data: unknown): string {
   return JSON.stringify(data, null, 2) + '\n'
 }
 
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null && !Array.isArray(val)
-}
-
-function normalizeTimestamp(val: unknown, fallback: number): number {
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    return val
-  }
-  if (typeof val === 'string') {
-    const trimmed = val.trim()
-    if (trimmed) {
-      if (/^\d+$/.test(trimmed)) {
-        const num = Number(trimmed)
-        if (Number.isFinite(num)) return num
-      }
-      const parsed = Date.parse(trimmed)
-      if (Number.isFinite(parsed)) return parsed
-    }
-  }
-  return fallback
-}
-
-function normalizeFiniteNumber(val: unknown, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback
-}
-
-function normalizeOccurrenceSource(raw: unknown): OccurrenceSource {
-  if (isPlainRecord(raw) && raw.kind === 'external') {
-    return {
-      kind: 'external',
-      app: typeof raw.app === 'string' ? raw.app : '',
-      refId: typeof raw.refId === 'string' ? raw.refId : '',
-      label: typeof raw.label === 'string' ? raw.label : '',
-      ...(isPlainRecord(raw.payload) ? { payload: raw.payload } : {})
-    }
-  }
-  if (isPlainRecord(raw) && typeof raw.label === 'string' && raw.label.trim()) {
-    return { kind: 'manual', label: raw.label }
-  }
-  return { kind: 'manual' }
-}
-
-function normalizeOccurrences(raw: unknown, fallbackTs: number): Occurrence[] {
-  if (!Array.isArray(raw)) return []
-  const result: Occurrence[] = []
-  for (const item of raw) {
-    if (!isPlainRecord(item)) continue
-    const createdAt = normalizeTimestamp(item.createdAt, fallbackTs)
-    const updatedAt = normalizeTimestamp(item.updatedAt, createdAt)
-    const deleted = item.deleted === true ? true : undefined
-    const ranges: [number, number][] = Array.isArray(item.ranges)
-      ? item.ranges.filter(
-          (r): r is [number, number] =>
-            Array.isArray(r) &&
-            r.length === 2 &&
-            typeof r[0] === 'number' &&
-            typeof r[1] === 'number'
-        )
-      : []
-    const surface = Array.isArray(item.surface)
-      ? item.surface.filter((s): s is string => typeof s === 'string')
-      : []
-    const spellingParts = Array.isArray(item.spellingParts)
-      ? item.spellingParts.filter((s): s is string => typeof s === 'string')
-      : [...surface]
-    const occ: Occurrence = {
-      id:
-        typeof item.id === 'string' && item.id.trim()
-          ? item.id.trim()
-          : crypto.randomUUID(),
-      context: typeof item.context === 'string' ? item.context : '',
-      ranges,
-      surface,
-      spellingParts,
-      source: normalizeOccurrenceSource(item.source),
-      note: typeof item.note === 'string' ? item.note : '',
-      createdAt,
-      updatedAt
-    }
-    if (typeof item.translation === 'string') {
-      occ.translation = item.translation
-    }
-    if (Array.isArray(item.senses)) {
-      occ.senses = item.senses as Occurrence['senses']
-    }
-    if (deleted) {
-      occ.deleted = true
-      occ.deletedAt = normalizeTimestamp(
-        item.deletedAt,
-        Math.max(fallbackTs, updatedAt)
-      )
-    }
-    result.push(occ)
-  }
-  return result
-}
-
-function normalizeCardState(raw: unknown, fallbackTs: number): CardState {
-  if (!isPlainRecord(raw) || !isPlainRecord(raw.fsrs)) {
-    return createInitialCardState(fallbackTs)
-  }
-  const base = createInitialCardState(fallbackTs)
-  const fsrs = raw.fsrs
-  const updatedAt = normalizeTimestamp(raw.updatedAt, fallbackTs)
-  const serializedFsrs: CardState['fsrs'] = {
-    due: normalizeTimestamp(fsrs.due, base.fsrs.due),
-    stability: normalizeFiniteNumber(fsrs.stability, base.fsrs.stability),
-    difficulty: normalizeFiniteNumber(fsrs.difficulty, base.fsrs.difficulty),
-    elapsed_days: normalizeFiniteNumber(
-      fsrs.elapsed_days,
-      base.fsrs.elapsed_days
-    ),
-    scheduled_days: normalizeFiniteNumber(
-      fsrs.scheduled_days,
-      base.fsrs.scheduled_days
-    ),
-    reps: normalizeFiniteNumber(fsrs.reps, base.fsrs.reps),
-    lapses: normalizeFiniteNumber(fsrs.lapses, base.fsrs.lapses),
-    state: normalizeFiniteNumber(fsrs.state, base.fsrs.state)
-  }
-  if (fsrs.last_review !== undefined) {
-    serializedFsrs.last_review = normalizeTimestamp(fsrs.last_review, fallbackTs)
-  }
-  return {
-    stage: raw.stage === 'spelling' ? 'spelling' : 'recognition',
-    streak: normalizeFiniteNumber(raw.streak, 0),
-    fsrs: serializedFsrs,
-    updatedAt
-  }
-}
-
 export function parseRemoteWordbookIndex(
   parsed: unknown,
   path: string,
@@ -272,29 +142,7 @@ export function parseRemoteWordbookIndex(
         `远端文件 ${path} 第 ${i + 1} 个单词本缺少有效的 id 或 name。`
       )
     }
-    const createdAt = normalizeTimestamp(item.createdAt, now)
-    const updatedAt = normalizeTimestamp(item.updatedAt, createdAt)
-    const wb: WordbookMeta = {
-      id,
-      name,
-      kind: item.kind === 'external' ? 'external' : 'manual',
-      createdAt,
-      updatedAt
-    }
-    if (typeof item.description === 'string' && item.description.trim()) {
-      wb.description = item.description.trim()
-    }
-    if (item.lang === 'yue' || item.lang === 'en') {
-      wb.lang = item.lang
-    }
-    if (item.deleted === true) {
-      wb.deleted = true
-      wb.deletedAt = normalizeTimestamp(
-        item.deletedAt,
-        Math.max(now, updatedAt)
-      )
-    }
-    result.push(wb)
+    result.push(normalizeWordbookMeta(item, now))
   }
   return result
 }
@@ -325,46 +173,8 @@ export function parseRemoteWordbookData(
         `远端文件 ${path} 第 ${i + 1} 条词条缺少有效的 id 或 key。`
       )
     }
-    const entryWordbookId =
-      typeof item.wordbookId === 'string' && item.wordbookId.trim()
-        ? item.wordbookId.trim()
-        : wordbookId
-    const createdAt = normalizeTimestamp(item.createdAt, now)
-    const metaUpdatedAt = normalizeTimestamp(item.metaUpdatedAt, createdAt)
-    const dict = isPlainRecord(item.dict)
-      ? (item.dict as unknown as Entry['dict'])
-      : undefined
-    const status: EntryStatus =
-      item.status === 'ok' ||
-      item.status === 'pending' ||
-      item.status === 'notfound'
-        ? item.status
-        : dict
-          ? 'ok'
-          : 'pending'
-    const query =
-      typeof item.query === 'string' && item.query.trim() ? item.query : key
-    const entry: Entry = {
-      id,
-      wordbookId: entryWordbookId,
-      ...(item.lang === 'yue' || item.lang === 'en' ? { lang: item.lang } : {}),
-      key,
-      status,
-      query,
-      ...(dict ? { dict } : {}),
-      metaUpdatedAt,
-      occurrences: normalizeOccurrences(item.occurrences, createdAt),
-      card: normalizeCardState(item.card, createdAt),
-      createdAt
-    }
-    if (item.deleted === true) {
-      entry.deleted = true
-      entry.deletedAt = normalizeTimestamp(
-        item.deletedAt,
-        Math.max(now, metaUpdatedAt)
-      )
-    }
-    entries.push(entry)
+    const entry = normalizeEntry(item, { wordbookId, now })
+    if (entry) entries.push(entry)
   }
   return { wordbookId, entries }
 }
@@ -388,6 +198,27 @@ class SyncEngine {
 
   getStatus(): SyncStatusInfo {
     return this.status
+  }
+
+  async saveGitHubConfig(github: GitHubConfig): Promise<void> {
+    // Finish any writes for the old repository before replacing its SHA cache.
+    while (this.inFlight) await this.inFlight
+    this.inFlight = updateDeviceLocal((local) => {
+      const previous = local.github
+      if (previous.owner.trim() !== github.owner || previous.repo.trim() !== github.repo ||
+          (previous.branch || 'main') !== github.branch) {
+        local.syncedShas = {}
+        local.syncedWordbookIds = undefined
+        local.lastPullAt = 0
+        local.lastPushAt = 0
+      }
+      local.github = github
+    }).then(() => {})
+    try {
+      await this.inFlight
+    } finally {
+      this.inFlight = null
+    }
   }
 
   onStatusChange(fn: StatusListener): () => void {
@@ -433,7 +264,7 @@ class SyncEngine {
       })
       return
     }
-    if (this.status.kind === 'error') {
+    if (this.status.kind === 'error' || (this.inFlight && this.status.kind === 'syncing')) {
       this.setStatus({
         ...this.status,
         pendingCount: outbox.length,
@@ -442,7 +273,7 @@ class SyncEngine {
       return
     }
     this.setStatus({
-      kind: outbox.length > 0 ? 'pending' : 'synced',
+      kind: outbox.length > 0 || lastSyncAt === 0 ? 'pending' : 'synced',
       pendingCount: outbox.length,
       lastSyncAt
     })
@@ -642,7 +473,11 @@ class SyncEngine {
 
       if ((local.syncSchemaVersion ?? 0) < CURRENT_SYNC_SCHEMA_VERSION) {
         const allWbs = await getAllWordbooks(true)
+        const booksWithEntries = new Set(
+          (await getAllEntries(true)).map((entry) => entry.wordbookId)
+        )
         const autoSet = new Set(local.autoWordbookIds ?? [])
+        const localBookIds = new Set(allWbs.map((w) => w.id))
         const lastSyncAt = Math.max(local.lastPullAt, local.lastPushAt)
         local = await updateDeviceLocal((current) => {
           if (
@@ -660,11 +495,22 @@ class SyncEngine {
               )
               .map((wb) => wb.id)
           }
-          if (current.lastPullAt > 0) {
+          if ((current.syncSchemaVersion ?? 0) < 2 && current.lastPullAt > 0) {
             for (const p of Object.keys(current.syncedShas)) {
-              if (isBuiltinManagedPath(p)) {
-                delete current.syncedShas[p]
+              if (isBuiltinManagedPath(p)) delete current.syncedShas[p]
+            }
+          } else {
+            for (const path of Object.keys(current.syncedShas)) {
+              const match = /^wordbooks\/([^/]+)\.json$/.exec(path)
+              if (!match || path === PATH_WORDBOOK_INDEX) continue
+              const id = match[1]
+              if (!booksWithEntries.has(id) || !localBookIds.has(id)) delete current.syncedShas[path]
+              if (!localBookIds.has(id)) {
+                delete current.syncedShas[PATH_WORDBOOK_INDEX]
               }
+            }
+            if (current.syncedWordbookIds?.some((id) => !localBookIds.has(id))) {
+              delete current.syncedShas[PATH_WORDBOOK_INDEX]
             }
           }
           current.syncSchemaVersion = CURRENT_SYNC_SCHEMA_VERSION
@@ -751,12 +597,13 @@ class SyncEngine {
 
       let dataChanged = false
       if (changedRemotePaths.length > 0) {
-        await this.pullChangedFiles(
-          cfg,
-          changedRemotePaths,
-          tree.blobShas,
-          head.commitSha
-        )
+        try {
+          await this.pullChangedFiles(cfg, changedRemotePaths, tree.blobShas, head.commitSha)
+        } catch (err) {
+          // Earlier files may have committed before a later file failed.
+          this.notifyDataChanged()
+          throw err
+        }
         dataChanged = true
       }
 
@@ -1001,9 +848,11 @@ class SyncEngine {
           }
         })
       } else if (path === PATH_SETTINGS) {
-        const remoteSettings = parsed as SyncedSettings
+        if (!isPlainRecord(parsed)) {
+          throw new Error(`远端文件 ${path} 格式错误。`)
+        }
         const localSettings = await getSyncedSettings()
-        const merged = mergeSettings(localSettings, remoteSettings)
+        const merged = mergeSettings(localSettings, normalizeSettings(parsed))
         await db.put('settings', merged, 'synced')
       } else if (path === PATH_USAGE) {
         const remoteUsage = parsed as UsageFile
@@ -1021,22 +870,19 @@ class SyncEngine {
         const fileWbId = path.slice('wordbooks/'.length, -'.json'.length)
         const remoteWbFile = parseRemoteWordbookData(parsed, path, fileWbId, now)
         const wb = await db.get('wordbooks', remoteWbFile.wordbookId)
-        if (wb && !wb.deleted) {
-          const localEntries = await getEntriesByWordbook(
-            remoteWbFile.wordbookId,
-            true
-          )
-          const merged = mergeEntries(localEntries, remoteWbFile.entries, now)
-          const tx = db.transaction('entries', 'readwrite')
-          // Remove stale entries for this wordbookId that expired tombstone cleanup
-          for (const old of localEntries) {
-            await tx.store.delete(old.id)
-          }
-          for (const entry of merged) {
-            await tx.store.put(entry)
-          }
-          await tx.done
+        // The index can be registered in a later commit. Only cache a blob
+        // after its entries have actually been applied to an active book.
+        if (!wb || wb.deleted) continue
+        const tx = db.transaction('entries', 'readwrite')
+        const localEntries = await tx.store.index('wordbookId').getAll(remoteWbFile.wordbookId)
+        const merged = mergeEntries(localEntries.map(normalizeLocalEntry), remoteWbFile.entries, now)
+        for (const old of localEntries) {
+          await tx.store.delete(old.id)
         }
+        for (const entry of merged) {
+          await tx.store.put(entry)
+        }
+        await tx.done
       } else {
         const ext = findSyncExtension(path)
         if (ext) {

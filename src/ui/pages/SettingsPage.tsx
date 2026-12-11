@@ -22,8 +22,7 @@ import {
   exportAllDataBundle,
   getDeviceLocal,
   importDataBundle,
-  saveSyncedSettings,
-  updateDeviceLocal
+  saveSyncedSettings
 } from '../../storage/repo'
 import { syncEngine } from '../../sync/engine'
 import { testGitHubConnection } from '../../sync/github'
@@ -41,7 +40,7 @@ import {
   wordbooksSignal
 } from '../state'
 
-const APP_VERSION = '2.1.2'
+const APP_VERSION = '2.1.3'
 
 export interface SettingsPageProps {
   renderExtraAppearance?: () => ComponentChildren
@@ -151,26 +150,15 @@ export function SettingsPage({
           github.repo,
           github.token
         )
-        if (action === 'test') {
-          github.branch = defaultBranch
-        }
+        github.branch = defaultBranch
       }
-      await updateDeviceLocal((local) => {
-        const repoChanged =
-          local.github.owner.trim() !== github.owner ||
-          local.github.repo.trim() !== github.repo ||
-          (local.github.branch || 'main') !== github.branch
-        local.github = github
-        if (repoChanged) {
-          local.syncedShas = {}
-          local.syncedWordbookIds = undefined
-          local.lastPullAt = 0
-          local.lastPushAt = 0
-        }
-      })
+      await syncEngine.saveGitHubConfig(github)
+      setBranch(github.branch)
       await syncEngine.refreshStatus()
+      if (complete && action === 'save') {
+        await syncEngine.syncNow()
+      }
       if (action === 'test') {
-        setBranch(github.branch)
         setConnMsg({ ok: true, text: m.githubTestSuccess(github.branch) })
       } else {
         showToast(m.githubSavedToast)

@@ -1,4 +1,8 @@
 export const zh = {
+  pageErrorTitle: '页面渲染出错',
+  pageErrorRetry: '重试',
+  pageErrorReload: '刷新页面',
+  pageErrorHint: '请截图此错误信息反馈，以便定位问题。',
   // App & Meta
   appTitle: '语境背词',
   fatalStorageTitle: '本地存储不可用',
@@ -37,6 +41,7 @@ export const zh = {
   navSettings: '设置',
   syncUnconfigured: '未配置同步',
   syncSynced: '已同步',
+  syncAwaitingFirst: '等待首次同步',
   syncSyncing: '同步中…',
   syncPending: (n: number) => `待同步 ${n} 项`,
   syncOffline: '离线',

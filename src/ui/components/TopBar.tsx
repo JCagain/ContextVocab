@@ -23,7 +23,9 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
         return { text: m.syncSyncing, className: 'sync-badge syncing' }
       case 'pending':
         return {
-          text: m.syncPending(status.pendingCount),
+          text: status.lastSyncAt === 0 && status.pendingCount === 0
+            ? m.syncAwaitingFirst
+            : m.syncPending(status.pendingCount),
           className: 'sync-badge pending'
         }
       case 'offline':

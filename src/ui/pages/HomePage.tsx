@@ -15,6 +15,7 @@ import {
   entriesSignal,
   refreshAppState,
   showToast,
+  syncStatusSignal,
   wordbooksSignal
 } from '../state'
 
@@ -28,6 +29,9 @@ export function HomePage() {
   const defaultLang = supportedLangs[0]
   const wordbooks = wordbooksSignal.value
   const entries = entriesSignal.value
+  const sync = syncStatusSignal.value
+  const waitingForFirstPull =
+    sync.lastSyncAt === 0 && sync.kind !== 'unconfigured' && sync.kind !== 'synced'
   const now = Date.now()
 
   const [showCreate, setShowCreate] = useState(false)
@@ -181,7 +185,14 @@ export function HomePage() {
         </div>
       )}
 
-      {entries.length === 0 && (
+      {entries.length === 0 && waitingForFirstPull && (
+        <div class="card" role="status">
+          {sync.kind === 'error' ? sync.errorMessage || m.syncError
+            : sync.kind === 'offline' ? m.syncOffline
+            : sync.kind === 'syncing' ? m.syncSyncing : m.syncAwaitingFirst}
+        </div>
+      )}
+      {entries.length === 0 && !waitingForFirstPull && (
         <div
           class="card stack-sm"
           style="background: var(--primary-soft); border-color: var(--primary-border)"

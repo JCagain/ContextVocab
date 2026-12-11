@@ -25,6 +25,11 @@ import {
 } from '../core/occurrences'
 import { formatDateYYYYMMDD, mergeExportBundles } from '../core/merge'
 import {
+  normalizeLocalEntry,
+  normalizeSettings,
+  normalizeWordbookMeta
+} from '../core/normalize'
+import {
   getDB,
   getRegisteredStorageExtensions,
   notifyIfStorageFatal,
@@ -182,11 +187,7 @@ export async function getSyncedSettings(): Promise<SyncedSettings> {
   const db = await getDB()
   const existing = await db.get('settings', 'synced')
   if (existing) {
-    return {
-      ...existing,
-      mwCollegiateKey: existing.mwCollegiateKey ?? '',
-      mwCollegiateKeyUpdatedAt: existing.mwCollegiateKeyUpdatedAt ?? 0
-    }
+    return normalizeSettings(existing)
   }
   const defaults = createDefaultSettings(0)
   try {
@@ -215,6 +216,63 @@ export async function saveSyncedSettings(
 }
 
 // --- Wordbooks ---
+
+// IndexedDB preserves object fields, but their insertion order has no meaning.
+function sameStoredData(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => sameStoredData(value, right[index]))
+  }
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  const a = left as Record<string, unknown>
+  const b = right as Record<string, unknown>
+  return Object.keys(a).every((key) => sameStoredData(a[key], b[key])) &&
+    Object.keys(b).every((key) => key in a || b[key] === undefined)
+}
+
+/**
+ * 规整本机 IndexedDB 中由旧版本写入的不完整单词本/词条记录（缺 card、occurrences 等），
+ * 防止界面渲染时因字段缺失崩溃。不入 outbox。
+ */
+export async function repairLocalData(): Promise<{
+  wordbooks: number
+  entries: number
+}> {
+  const db = await getDB()
+  let wbFixed = 0
+  let entryFixed = 0
+  try {
+    const wbTx = db.transaction('wordbooks', 'readwrite')
+    const wbs = (await wbTx.store.getAll()) as unknown[]
+    for (const rec of wbs) {
+      if (!rec || typeof rec !== 'object') continue
+      const raw = rec as Record<string, unknown>
+      if (typeof raw.id !== 'string' || !raw.id.trim()) continue
+      const normalized = { ...normalizeWordbookMeta(raw, 0), id: raw.id }
+      if (!sameStoredData(rec, normalized)) {
+        await wbTx.store.put(normalized)
+        wbFixed++
+      }
+    }
+    await wbTx.done
+
+    const entryTx = db.transaction('entries', 'readwrite')
+    const entries = await entryTx.store.getAll()
+    for (const rec of entries) {
+      const normalized = normalizeLocalEntry(rec)
+      if (!sameStoredData(rec, normalized)) {
+        await entryTx.store.put(normalized)
+        entryFixed++
+      }
+    }
+    await entryTx.done
+  } catch (err) {
+    notifyIfStorageFatal(err)
+    throw err
+  }
+  return { wordbooks: wbFixed, entries: entryFixed }
+}
 
 export async function getAllWordbooks(includeDeleted = false): Promise<WordbookMeta[]> {
   const db = await getDB()

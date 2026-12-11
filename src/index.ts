@@ -28,6 +28,7 @@ export {
   getSyncedSettings,
   saveSyncedSettings,
   getAllWordbooks,
+  repairLocalData,
   getWordbook,
   saveWordbook,
   createWordbook,
@@ -165,3 +166,4 @@ export { TopBar } from './ui/components/TopBar'
 export { HighlightedContext } from './ui/components/HighlightedContext'
 export { ConfirmDialog } from './ui/components/ConfirmDialog'
 export { ManualDictEditor } from './ui/components/ManualDictEditor'
+export { PageErrorBoundary } from './ui/components/PageErrorBoundary'

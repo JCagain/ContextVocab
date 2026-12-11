@@ -266,7 +266,7 @@ import {
   type Entry,
   type WordbookMeta
 } from '../src/core/types'
-import { configureDatabase, resetDBForTests } from '../src/storage/db'
+import { configureDatabase, getDB, resetDBForTests } from '../src/storage/db'
 import {
   createWordbook,
   deleteWordbook,
@@ -275,6 +275,8 @@ import {
   getAllWordbooks,
   getDeviceLocal,
   getOutboxPaths,
+  getSyncedSettings,
+  repairLocalData,
   PATH_WORDBOOK_INDEX,
   saveEntry,
   saveWordbook,
@@ -463,6 +465,75 @@ describe('sync wordbooks, placeholders, and remote validation', () => {
   afterEach(async () => {
     vi.unstubAllGlobals()
     await resetDBForTests({ clearExtensions: true, resetName: true })
+  })
+
+  it('repairs incomplete local records without renaming keys or queuing uploads', async () => {
+    const db = await getDB()
+    await db.put('wordbooks', { id: ' book ' } as WordbookMeta)
+    await db.put('entries', {
+      id: ' old ', wordbookId: ' book ', query: 'weather', hostNote: 'preserved',
+      dict: { items: [null, { hw: 'weather' }] }
+    } as unknown as Entry)
+    await db.put('settings', {
+      savedLabels: { items: 'invalid' }, bookPrefs: { layout: 'wide' }
+    } as unknown as ReturnType<typeof createDefaultSettings>, 'synced')
+
+    expect(await repairLocalData()).toEqual({ wordbooks: 1, entries: 1 })
+    expect(await repairLocalData()).toEqual({ wordbooks: 0, entries: 0 })
+    expect(await getAllEntries()).toMatchObject([{
+      id: ' old ', wordbookId: ' book ', query: 'weather', key: 'weather',
+      hostNote: 'preserved', occurrences: [], card: { fsrs: { reps: 0 } },
+      dict: { items: [{ hw: 'weather', defs: [] }] }
+    }])
+    expect(await getAllWordbooks()).toMatchObject([{ id: ' book ', name: 'book' }])
+    expect(await getSyncedSettings()).toMatchObject({
+      fsrs: createDefaultSettings().fsrs, savedLabels: { items: [] }, bookPrefs: { layout: 'wide' }
+    })
+    expect(await getOutboxPaths()).toEqual([])
+  })
+
+  it('merges a legacy local entry with its remote version and reports first-sync status', async () => {
+    const db = await getDB()
+    await db.put('entries', { id: 'old', wordbookId: 'wb', key: 'old' } as Entry)
+    const server = createMockGitHubServer({
+      [PATH_WORDBOOK_INDEX]: prettyJson({ wordbooks: [makeWordbook('wb', 'Remote')] }),
+      'wordbooks/wb.json': prettyJson({ entries: [makeEntry('old', 'wb', 'remote')] })
+    })
+    server.installFetch()
+    await configureSyncRepo()
+    await syncEngine.refreshStatus()
+    expect(syncEngine.getStatus()).toMatchObject({ kind: 'pending', pendingCount: 0, lastSyncAt: 0 })
+    await syncEngine.syncNow()
+    expect(syncEngine.getStatus().kind).toBe('synced')
+    expect(await getAllEntries()).toMatchObject([{ id: 'old', key: 'remote' }])
+    expect(server.commits).toHaveLength(0)
+  })
+
+  it('pulls an unchanged file when its book is registered later, including cached v2 files', async () => {
+    const path = 'wordbooks/wb.json'
+    const server = createMockGitHubServer({
+      [PATH_WORDBOOK_INDEX]: prettyJson({ wordbooks: [] }),
+      [path]: prettyJson({ entries: [makeEntry('e', 'wb', 'garnish')] })
+    })
+    server.installFetch()
+    await configureSyncRepo()
+    await syncEngine.syncNow()
+    expect((await getDeviceLocal()).syncedShas[path]).toBeUndefined()
+    expect(await getAllEntries()).toEqual([])
+
+    const indexSha = server.setFile(PATH_WORDBOOK_INDEX, prettyJson({
+      wordbooks: [makeWordbook('wb', 'Bartender Interview')]
+    }))
+    await updateDeviceLocal((local) => {
+      local.syncSchemaVersion = 2
+      local.syncedShas[path] = server.files.get(path)!.sha
+      local.syncedShas[PATH_WORDBOOK_INDEX] = indexSha
+    })
+    await syncEngine.syncNow()
+    expect(syncEngine.getStatus().kind).toBe('synced')
+    expect(await getAllWordbooks()).toMatchObject([{ id: 'wb' }])
+    expect(await getAllEntries()).toMatchObject([{ key: 'garnish' }])
+    expect(server.commits).toHaveLength(0)
   })
 
   it('1. discards unpromoted default placeholder on new-device sync without pushing a duplicate wordbook', async () => {
