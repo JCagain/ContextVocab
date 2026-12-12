@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
 import { exportEntriesToCsv } from '../../core/csv'
 import {
   getWordbookLang,
@@ -6,7 +6,7 @@ import {
   type WordbookMeta
 } from '../../core/types'
 import { useI18n } from '../../i18n'
-import { createWordbook, deleteWordbook, updateWordbook } from '../../storage/repo'
+import { createWordbook, deleteWordbook, saveSyncedSettings, updateWordbook } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { vocabUIConfigSignal } from '../config'
 import { navigate } from '../router'
@@ -14,12 +14,13 @@ import {
   downloadTextFile,
   entriesSignal,
   refreshAppState,
+  settingsSignal,
   showToast,
   syncStatusSignal,
   wordbooksSignal
 } from '../state'
 
-export function HomePage() {
+export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?: string } = {}) {
   const { lang: uiLang, m } = useI18n()
   const uiConfig = vocabUIConfigSignal.value
   const supportedLangs: TargetLang[] =
@@ -32,7 +33,68 @@ export function HomePage() {
   const sync = syncStatusSignal.value
   const waitingForFirstPull =
     sync.lastSyncAt === 0 && sync.kind !== 'unconfigured' && sync.kind !== 'synced'
+  const [singleBook, setSingleBook] = useState(initialReviewWordbookId)
+  const [savingScope, setSavingScope] = useState(false)
+  const storedScope = settingsSignal.value.reviewScopeIds
+  const scope = singleBook ? [singleBook] : storedScope
+  const selectAll = scope === undefined || scope?.length === 0
+  const selectedIds = new Set(selectAll ? wordbooks.map(wb => wb.id) : scope)
+
+  // Refresh the counts when the next card becomes due, even if the page stays open.
+  const [, setClock] = useState(0)
   const now = Date.now()
+  let nextDue = Infinity
+  const counts = new Map(wordbooks.map(wb => [wb.id, { total: 0, due: 0, fresh: 0 }]))
+  let selectedDue = 0
+  let selectedNew = 0
+  for (const entry of entries) {
+    const count = counts.get(entry.wordbookId)
+    if (!count) continue
+    count.total++
+    if (entry.card.fsrs.reps === 0) {
+      count.fresh++
+      if (selectedIds.has(entry.wordbookId)) selectedNew++
+    } else if (entry.card.fsrs.due <= now) {
+      count.due++
+      if (selectedIds.has(entry.wordbookId)) selectedDue++
+    } else {
+      nextDue = Math.min(nextDue, entry.card.fsrs.due)
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(nextDue)) return
+    const timer = window.setTimeout(() => setClock(n => n + 1),
+      Math.min(2147483647, Math.max(0, nextDue - Date.now())))
+    return () => window.clearTimeout(timer)
+  }, [nextDue, now])
+
+  const setReviewScope = async (ids: string[] | null) => {
+    const updated = { ...settingsSignal.value, reviewScopeIds: ids, prefsUpdatedAt: Date.now() }
+    setSavingScope(true)
+    try {
+      await saveSyncedSettings(updated)
+      settingsSignal.value = updated
+      setSingleBook(undefined)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingScope(false)
+    }
+  }
+
+  const toggleBook = (id: string) => {
+    const ids = new Set(wordbooks.filter(wb => selectedIds.has(wb.id)).map(wb => wb.id))
+    if (ids.has(id)) ids.delete(id)
+    else ids.add(id)
+    if (ids.size === wordbooks.length) void setReviewScope([])
+    else void setReviewScope(ids.size ? Array.from(ids) : null)
+  }
+
+  const startReview = (mode: 'due' | 'new') => {
+    const params = new URLSearchParams({ mode })
+    if (singleBook) params.set('wordbook', singleBook)
+    navigate('/review?' + params.toString())
+  }
 
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
@@ -106,13 +168,6 @@ export function HomePage() {
           </button>
           <button
             type="button"
-            class="btn"
-            onClick={() => navigate('/review')}
-          >
-            {m.startReviewMultiBtn}
-          </button>
-          <button
-            type="button"
             class="btn btn-primary"
             onClick={() => {
               setFormError('')
@@ -123,6 +178,21 @@ export function HomePage() {
             {m.newWordbookBtn}
           </button>
         </div>
+      </div>
+
+      <div class="row">
+        <button type="button" class="btn btn-lg btn-primary" disabled={savingScope || !selectedDue}
+          onClick={() => startReview('due')}>
+          {m.dueReviewBtn(selectedDue)}
+        </button>
+        <button type="button" class="btn btn-lg" disabled={savingScope || !selectedNew}
+          onClick={() => startReview('new')}>
+          {m.learnNewBtn(selectedNew)}
+        </button>
+        <button type="button" class="btn btn-sm" onClick={() => void setReviewScope([])}
+          disabled={savingScope || wordbooks.every(wb => selectedIds.has(wb.id))}>
+          {m.selectAllWordbooks}
+        </button>
       </div>
 
       {showCreate && (
@@ -220,12 +290,7 @@ export function HomePage() {
       <div class="stack">
         {wordbooks.map((wb) => {
           const wbLang = getWordbookLang(wb)
-          const wbEntries = entries.filter((e) => e.wordbookId === wb.id)
-          const total = wbEntries.length
-          const dueCount = wbEntries.filter(
-            (e) => e.card.fsrs.reps > 0 && e.card.fsrs.due <= now
-          ).length
-          const newCount = wbEntries.filter((e) => e.card.fsrs.reps === 0).length
+          const { total, due: dueCount, fresh: newCount } = counts.get(wb.id)!
 
           return (
             <div
@@ -236,6 +301,10 @@ export function HomePage() {
               <div class="row-between">
                 <div>
                   <div class="row" style="gap: 6px">
+                    <label class="review-scope-check" onClick={e => e.stopPropagation()} title={m.includeInReview(wb.name)}>
+                      <input type="checkbox" checked={selectedIds.has(wb.id)} disabled={savingScope}
+                        aria-label={m.includeInReview(wb.name)} onChange={() => toggleBook(wb.id)} />
+                    </label>
                     <strong style="font-size: 1.1rem">{wb.name}</strong>
                     <span class="badge">
                       {wbLang === 'yue' ? m.langBadgeYue : m.langBadgeEn}

@@ -61,19 +61,10 @@ export function TopBar({ onApplyPwaUpdate }: TopBarProps) {
               {m.navAdd}
             </a>
             <a
-              href="#/review"
-              class={`nav-link ${route.page === 'review' ? 'active' : ''}`}
-              onClick={(e) => {
-                e.preventDefault()
-                navigate('/review')
-              }}
-            >
-              {m.navReview}
-            </a>
-            <a
               href="#/wordbooks"
               class={`nav-link ${
                 route.page === 'home' ||
+                route.page === 'review' ||
                 route.page === 'wordbook' ||
                 route.page === 'entry'
                   ? 'active'

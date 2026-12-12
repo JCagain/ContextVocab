@@ -137,7 +137,8 @@ export interface SyncedSettings {
   }
   lastWordbookId?: string
   lastYueWordbookId?: string
-  reviewScopeIds?: string[]
+  // Legacy empty arrays and missing values mean all books; null is an explicit empty selection.
+  reviewScopeIds?: string[] | null
   prefsUpdatedAt: number
   bookPrefs?: Record<string, unknown>
   lineHeight?: number

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import { createInitialCardState } from '../../core/review'
 import {
   getEntryAudioUrl,
@@ -29,8 +29,10 @@ import { ExtraRefsHost } from '../components/ExtraRefsHost'
 import { HighlightedContext } from '../components/HighlightedContext'
 import { ManualDictEditor } from '../components/ManualDictEditor'
 import { vocabUIConfigSignal, type JumpToSourceState } from '../config'
-import { navigate } from '../router'
+import { entryListPath, filterEntryList, readEntryListView } from '../entryList'
+import { currentRoute, navigate } from '../router'
 import {
+  entriesSignal,
   playAudioUrl,
   refreshAppState,
   settingsSignal,
@@ -53,7 +55,11 @@ function formatDateTime(ms: number): string {
   )}:${pad(d.getMinutes())}`
 }
 
-export function EntryDetailPage({
+export function EntryDetailPage(props: EntryDetailPageProps) {
+  return <EntryDetail key={props.entryId} {...props} />
+}
+
+function EntryDetail({
   entryId,
   renderExtraRefs,
   onJumpToSource,
@@ -109,6 +115,17 @@ export function EntryDetailPage({
     void loadEntry()
   }, [entryId])
 
+  const route = currentRoute.value
+  const sourceView = route.page === 'entry' && route.entryId === entryId ? route.list : undefined
+  const view = useMemo(() => sourceView ?? readEntryListView(new URLSearchParams(), entry?.wordbookId ?? 'all'),
+    [sourceView, entry?.wordbookId])
+  const wordbooks = wordbooksSignal.value
+  const entries = entriesSignal.value
+  const list = useMemo(() => {
+    const activeBooks = new Set(wordbooks.map(wb => wb.id))
+    return filterEntryList(entries.filter(e => activeBooks.has(e.wordbookId)), view)
+  }, [wordbooks, entries, view])
+
   if (loading) {
     return <div class="card muted">{m.loading}</div>
   }
@@ -125,6 +142,9 @@ export function EntryDetailPage({
   }
 
   const entryLang = getEntryLang(entry)
+  const index = list.findIndex(e => e.id === entry.id)
+  const previous = list[index - 1]
+  const next = index >= 0 ? list[index + 1] : undefined
   const isYue = entryLang === 'yue'
   const sameLangWordbooks = wordbooksSignal.value.filter(
     (wb) => getWordbookLang(wb) === entryLang
@@ -354,12 +374,11 @@ export function EntryDetailPage({
 
   // --- Delete entry ---
   const handleDeleteEntry = async () => {
-    const wbId = entry.wordbookId
     await deleteEntry(entry.id)
     await refreshAppState()
     setConfirmDeleteEntry(false)
     showToast(m.deletedEntryDetailToast)
-    navigate(`/wordbooks/${encodeURIComponent(wbId)}`)
+    navigate(entryListPath(view))
   }
 
   // --- Edit / Delete occurrence ---
@@ -480,13 +499,19 @@ export function EntryDetailPage({
   return (
     <div class="stack">
       <div class="row-between">
-        <button
-          type="button"
-          class="btn btn-sm"
-          onClick={() => navigate(`/wordbooks/${encodeURIComponent(entry.wordbookId)}`)}
-        >
-          {m.backToList}
-        </button>
+        <div class="row">
+          <button type="button" class="btn btn-sm" onClick={() => navigate(entryListPath(view))}>
+            {m.backToList}
+          </button>
+          <button type="button" class="btn btn-sm" disabled={!previous}
+            onClick={() => previous && navigate(entryListPath(view, previous.id))}>
+            {m.previousEntry}
+          </button>
+          <button type="button" class="btn btn-sm" disabled={!next}
+            onClick={() => next && navigate(entryListPath(view, next.id))}>
+            {m.nextEntry}
+          </button>
+        </div>
         <button
           type="button"
           class="btn btn-sm btn-danger-outline"

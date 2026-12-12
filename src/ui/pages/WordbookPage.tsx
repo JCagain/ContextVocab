@@ -4,16 +4,15 @@ import {
   getEntryAudioUrl,
   getEntryLang,
   getWordbookLang,
-  type Entry,
-  type EntryStatus,
-  type ReviewStage
+  type Entry
 } from '../../core/types'
 import { formatDictItemPos } from '../../core/wordshkTags'
 import { runPendingBackfill } from '../../dict/backfill'
 import { useI18n } from '../../i18n'
 import { deleteEntry } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
-import { navigate } from '../router'
+import { currentRoute, navigate } from '../router'
+import { entryListPath, filterEntryList, readEntryListView, type EntryListView } from '../entryList'
 import {
   downloadTextFile,
   entriesSignal,
@@ -26,8 +25,6 @@ import {
 interface WordbookPageProps {
   wordbookId: string // 'all' or specific id
 }
-
-type SortField = 'createdAt' | 'due' | 'key'
 
 function formatShortDate(ms: number): string {
   const d = new Date(ms)
@@ -65,11 +62,13 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   const allEntries = entriesSignal.value
   const currentWb = isAll ? undefined : wordbooks.find((w) => w.id === wordbookId)
 
-  const [search, setSearch] = useState('')
-  const [stageFilter, setStageFilter] = useState<'all' | ReviewStage>('all')
-  const [statusFilter, setStatusFilter] = useState<'all' | EntryStatus>('all')
-  const [sortField, setSortField] = useState<SortField>('createdAt')
-  const [sortAsc, setSortAsc] = useState(false)
+  const route = currentRoute.value
+  const [filters, setFilters] = useState(() =>
+    (route.page === 'wordbook' && route.wordbookId === wordbookId ? route.list : undefined)
+      ?? readEntryListView(new URLSearchParams(), wordbookId)
+  )
+  const updateFilters = (changes: Partial<EntryListView>) =>
+    setFilters(previous => ({ ...previous, ...changes }))
   const [backfilling, setBackfilling] = useState(false)
   const [deletingEntry, setDeletingEntry] = useState<Entry | null>(null)
 
@@ -93,36 +92,8 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
     [scopedEntries]
   )
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const list = scopedEntries.filter((e) => {
-      if (stageFilter !== 'all' && e.card.stage !== stageFilter) return false
-      if (statusFilter !== 'all' && e.status !== statusFilter) return false
-      if (q) {
-        const keyMatch = e.key.toLowerCase().includes(q)
-        const occMatch = e.occurrences.some(
-          (o) =>
-            !o.deleted &&
-            (o.context.toLowerCase().includes(q) ||
-              (o.source.label ?? '').toLowerCase().includes(q))
-        )
-        if (!keyMatch && !occMatch) return false
-      }
-      return true
-    })
-
-    return list.sort((a, b) => {
-      let cmp = 0
-      if (sortField === 'createdAt') {
-        cmp = a.createdAt - b.createdAt
-      } else if (sortField === 'due') {
-        cmp = a.card.fsrs.due - b.card.fsrs.due
-      } else {
-        cmp = a.key.localeCompare(b.key)
-      }
-      return sortAsc ? cmp : -cmp
-    })
-  }, [scopedEntries, search, stageFilter, statusFilter, sortField, sortAsc])
+  const view = useMemo(() => ({ ...filters, wordbookId }), [filters, wordbookId])
+  const filtered = useMemo(() => filterEntryList(scopedEntries, view), [scopedEntries, view])
 
   if (!isAll && !currentWb) {
     return (
@@ -233,17 +204,15 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
         <input
           class="input"
           placeholder={m.searchEntriesPlaceholder}
-          value={search}
-          onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
+          value={view.search}
+          onInput={(e) => updateFilters({ search: e.currentTarget.value })}
         />
         <div class="row">
           <select
             class="select"
             style="width: auto"
-            value={stageFilter}
-            onChange={(e) =>
-              setStageFilter((e.target as HTMLSelectElement).value as 'all' | ReviewStage)
-            }
+            value={view.stage}
+            onChange={(e) => updateFilters({ stage: e.currentTarget.value as EntryListView['stage'] })}
           >
             <option value="all">{m.filterAllStages}</option>
             <option value="recognition">
@@ -265,10 +234,8 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           <select
             class="select"
             style="width: auto"
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter((e.target as HTMLSelectElement).value as 'all' | EntryStatus)
-            }
+            value={view.status}
+            onChange={(e) => updateFilters({ status: e.currentTarget.value as EntryListView['status'] })}
           >
             <option value="all">{m.filterAllStatus}</option>
             <option value="pending">{m.statusPending}</option>
@@ -279,10 +246,8 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           <select
             class="select"
             style="width: auto"
-            value={sortField}
-            onChange={(e) =>
-              setSortField((e.target as HTMLSelectElement).value as SortField)
-            }
+            value={view.sort}
+            onChange={(e) => updateFilters({ sort: e.currentTarget.value as EntryListView['sort'] })}
           >
             <option value="createdAt">{m.sortCreatedAt}</option>
             <option value="due">{m.sortDue}</option>
@@ -292,9 +257,9 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           <button
             type="button"
             class="btn btn-sm"
-            onClick={() => setSortAsc((v) => !v)}
+            onClick={() => updateFilters({ ascending: !view.ascending })}
           >
-            {sortAsc ? m.sortAsc : m.sortDesc}
+            {view.ascending ? m.sortAsc : m.sortDesc}
           </button>
 
           {pendingCount > 0 && (
@@ -340,7 +305,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
               <div
                 key={entry.id}
                 class="entry-row"
-                onClick={() => navigate(`/entries/${encodeURIComponent(entry.id)}`)}
+                onClick={() => navigate(entryListPath(view, entry.id), { replaceCurrentPath: entryListPath(view) })}
               >
                 <div style="flex: 1; min-width: 0">
                   <div class="row" style="gap: 6px; margin-bottom: 3px">

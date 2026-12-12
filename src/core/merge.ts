@@ -232,6 +232,7 @@ export function mergeSettings(
     remote.savedLabels.updatedAt > local.savedLabels.updatedAt
   const fsrsFromRemote = remote.fsrs.updatedAt > local.fsrs.updatedAt
   const prefsFromRemote = remote.prefsUpdatedAt > local.prefsUpdatedAt
+  const scope = prefsFromRemote ? remote.reviewScopeIds : local.reviewScopeIds
 
   const resolvedUiLang = uiLangFromRemote ? remote.uiLang : local.uiLang
   const resolvedUiLangUpdatedAt = uiLangFromRemote ? remoteUiUpdatedAt : localUiUpdatedAt
@@ -256,13 +257,7 @@ export function mergeSettings(
     lastYueWordbookId: prefsFromRemote
       ? remote.lastYueWordbookId
       : local.lastYueWordbookId,
-    reviewScopeIds: prefsFromRemote
-      ? remote.reviewScopeIds
-        ? [...remote.reviewScopeIds]
-        : undefined
-      : local.reviewScopeIds
-        ? [...local.reviewScopeIds]
-        : undefined,
+    reviewScopeIds: scope ? [...scope] : scope,
     prefsUpdatedAt: prefsFromRemote ? remote.prefsUpdatedAt : local.prefsUpdatedAt
   }
 

@@ -1,11 +1,13 @@
 import { signal } from '@preact/signals'
+import { readEntryListView, type EntryListView } from './entryList'
+import type { ReviewQueueMode } from '../core/review'
 
 export type Route =
   | { page: 'home' }
   | { page: 'add' }
-  | { page: 'wordbook'; wordbookId: string } // 'all' or specific id
-  | { page: 'entry'; entryId: string }
-  | { page: 'review'; wordbookId?: string }
+  | { page: 'wordbook'; wordbookId: string; list?: EntryListView }
+  | { page: 'entry'; entryId: string; list?: EntryListView }
+  | { page: 'review'; wordbookId?: string; mode?: ReviewQueueMode }
   | { page: 'settings' }
 
 export function parseHash(hash: string): Route {
@@ -25,15 +27,18 @@ export function parseHash(hash: string): Route {
   }
   if (path === '/review') {
     const wb = params.get('wordbook') || undefined
-    return { page: 'review', wordbookId: wb }
+    const mode = params.get('mode')
+    return { page: 'review', wordbookId: wb, ...(mode === 'new' || mode === 'due' ? { mode } : {}) }
   }
   const wbMatch = path.match(/^\/wordbooks\/([^/]+)$/)
   if (wbMatch) {
-    return { page: 'wordbook', wordbookId: decodeURIComponent(wbMatch[1]) }
+    const wordbookId = decodeURIComponent(wbMatch[1])
+    return { page: 'wordbook', wordbookId, ...(params.size ? { list: readEntryListView(params, wordbookId) } : {}) }
   }
   const entryMatch = path.match(/^\/entries\/([^/]+)$/)
   if (entryMatch) {
-    return { page: 'entry', entryId: decodeURIComponent(entryMatch[1]) }
+    const from = params.get('from')
+    return { page: 'entry', entryId: decodeURIComponent(entryMatch[1]), ...(from ? { list: readEntryListView(params, from) } : {}) }
   }
   return { page: 'add' }
 }
@@ -50,7 +55,7 @@ export function setCustomNavigate(
   customNavigateFn = fn
 }
 
-export function navigate(hashPath: string): void {
+export function navigate(hashPath: string, options?: { replaceCurrentPath?: string }): void {
   const withoutHash = hashPath.startsWith('#') ? hashPath.slice(1) : hashPath
   const vocabPath = withoutHash.startsWith('/') ? withoutHash : `/${withoutHash}`
   const parsedRoute = parseHash(`#${vocabPath}`)
@@ -63,6 +68,9 @@ export function navigate(hashPath: string): void {
   if (typeof window === 'undefined') {
     currentRoute.value = parsedRoute
     return
+  }
+  if (options?.replaceCurrentPath) {
+    window.history.replaceState(window.history.state, '', '#' + options.replaceCurrentPath)
   }
   if (window.location.hash === normalized) {
     currentRoute.value = parsedRoute

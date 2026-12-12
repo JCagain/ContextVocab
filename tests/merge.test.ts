@@ -6,6 +6,7 @@ import {
   mergeWordbooks
 } from '../src/core/merge'
 import { createInitialCardState } from '../src/core/review'
+import { normalizeSettings } from '../src/core/normalize'
 import {
   createDefaultSettings,
   TOMBSTONE_TTL_MS,
@@ -49,6 +50,14 @@ function makeEntry(id: string, key: string, overrides: Partial<Entry> = {}): Ent
 }
 
 describe('merge rules', () => {
+  it('preserves the latest explicit empty review scope across sync and reload', () => {
+    const all = createDefaultSettings(1)
+    const none = { ...all, reviewScopeIds: null, prefsUpdatedAt: 2 }
+    expect(normalizeSettings(mergeSettings(all, none)).reviewScopeIds).toBeNull()
+    expect(normalizeSettings(mergeSettings(none, all)).reviewScopeIds).toBeNull()
+    expect(normalizeSettings(mergeSettings(none, createDefaultSettings(3))).reviewScopeIds).toEqual([])
+  })
+
   it('merges wordbooks with LWW, tombstones, and 90-day cleanup', () => {
     const now = 1_000_000_000_000
     const local: WordbookMeta[] = [

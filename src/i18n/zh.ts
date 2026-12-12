@@ -211,6 +211,9 @@ export const zh = {
   // EntryDetailPage
   entryNotFound: '找不到该生词条目',
   backToList: '← 返回列表',
+  previousEntry: '上一个词',
+  nextEntry: '下一个词',
+  includeInReview: (name: string) => `勾选「${name}」参与背词`,
   deleteEntryBtn: '删除条目',
   editEntryKey: '修改条目键',
   updatedKeyToast: '已更新条目键。',

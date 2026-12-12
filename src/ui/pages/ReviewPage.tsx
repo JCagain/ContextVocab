@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
+  advanceReviewQueue,
   applyReviewGrade,
   buildReviewQueue,
   checkSpelling,
@@ -15,14 +16,15 @@ import {
 } from '../../core/review'
 import {
   getEntryLang,
-  getWordbookLang,
   type Entry,
   type Occurrence,
   type ReviewGrade
 } from '../../core/types'
 import { formatDictItemPos } from '../../core/wordshkTags'
 import { useI18n } from '../../i18n'
-import { saveEntry, saveSyncedSettings } from '../../storage/repo'
+import { saveEntry } from '../../storage/repo'
+import { currentRoute, navigate } from '../router'
+import { HomePage } from './HomePage'
 import { ExtraRefsHost } from '../components/ExtraRefsHost'
 import { HighlightedContext } from '../components/HighlightedContext'
 import { vocabUIConfigSignal, type JumpToSourceState } from '../config'
@@ -41,12 +43,22 @@ export interface ReviewPageProps {
   getJumpToSourceState?: (occurrence: Occurrence) => JumpToSourceState | null
 }
 
-export function ReviewPage({
+export function ReviewPage(props: ReviewPageProps) {
+  const route = currentRoute.value
+  const mode = route.page === 'review' ? route.mode : undefined
+  const wordbookId = props.initialWordbookId ?? (route.page === 'review' ? route.wordbookId : undefined)
+  if (!mode) return <HomePage initialReviewWordbookId={wordbookId} />
+  return <ReviewSession key={JSON.stringify([mode, wordbookId])}
+    {...props} initialWordbookId={wordbookId} mode={mode} />
+}
+
+function ReviewSession({
+  mode,
   initialWordbookId,
   renderExtraRefs,
   onJumpToSource,
   getJumpToSourceState
-}: ReviewPageProps) {
+}: ReviewPageProps & { mode: ReviewQueueMode }) {
   const { lang: uiLang, m } = useI18n()
   const uiConfig = vocabUIConfigSignal.value
   const effectiveRenderExtraRefs = renderExtraRefs ?? uiConfig.renderExtraRefs
@@ -54,13 +66,10 @@ export function ReviewPage({
   const effectiveGetJumpToSourceState =
     getJumpToSourceState ?? uiConfig.getJumpToSourceState
   const wordbooks = wordbooksSignal.value
-  const allEntries = entriesSignal.value
-  const settings = settingsSignal.value
-
-  const [selectedScopeIds, setSelectedScopeIds] = useState<string[]>([])
-  const [sessionActive, setSessionActive] = useState(false)
-  const [queue, setQueue] = useState<Entry[]>([])
-  const [sessionDone, setSessionDone] = useState(false)
+  const [selectedScopeIds] = useState(() => initialWordbookId ? [initialWordbookId] : settingsSignal.value.reviewScopeIds)
+  const [queue, setQueue] = useState<Entry[]>(() =>
+    buildReviewQueue(wordbooks, entriesSignal.value, selectedScopeIds, mode)
+  )
 
   // Card UI state
   const [currentOcc, setCurrentOcc] = useState<Occurrence | undefined>(undefined)
@@ -77,32 +86,9 @@ export function ReviewPage({
   const lastOccMapRef = useRef<Map<string, string>>(new Map())
   const reviewedThisSession = useRef(new Map<string, Entry>())
 
-  useEffect(() => {
-    if (initialWordbookId) {
-      setSelectedScopeIds([initialWordbookId])
-    } else if (settings.reviewScopeIds && settings.reviewScopeIds.length > 0) {
-      const validIds = settings.reviewScopeIds.filter((id) =>
-        wordbooks.some((w) => w.id === id)
-      )
-      setSelectedScopeIds(validIds)
-    } else {
-      setSelectedScopeIds([])
-    }
-  }, [initialWordbookId, wordbooks.length])
-
   const wbNameMap = useMemo(
     () => new Map(wordbooks.map((w) => [w.id, w.name])),
     [wordbooks]
-  )
-
-  const now = Date.now()
-  const duePreview = useMemo(
-    () => buildReviewQueue(wordbooks, allEntries, selectedScopeIds, 'due', now),
-    [wordbooks, allEntries, selectedScopeIds, now]
-  )
-  const newPreview = useMemo(
-    () => buildReviewQueue(wordbooks, allEntries, selectedScopeIds, 'new', now),
-    [wordbooks, allEntries, selectedScopeIds, now]
   )
 
   const prepareCard = (entry: Entry | undefined) => {
@@ -127,48 +113,10 @@ export function ReviewPage({
     setSpellingInputs(parts.map(() => ''))
   }
 
-  const persistScope = async (nextIds: string[]) => {
-    setSelectedScopeIds(nextIds)
-    if (!initialWordbookId) {
-      const current = settingsSignal.value
-      await saveSyncedSettings(
-        {
-          ...current,
-          reviewScopeIds: nextIds,
-          prefsUpdatedAt: Date.now()
-        },
-        true
-      )
-      await refreshAppState()
-    }
-  }
-
-  const toggleWordbookScope = (wbId: string) => {
-    const allIds = wordbooks.map((w) => w.id)
-    const currentlySelected =
-      selectedScopeIds.length === 0 ? allIds : selectedScopeIds
-    const next = currentlySelected.includes(wbId)
-      ? currentlySelected.filter((id) => id !== wbId)
-      : [...currentlySelected, wbId]
-    const normalized = next.length === allIds.length ? [] : next
-    void persistScope(normalized)
-  }
-
-  const startSession = (mode: ReviewQueueMode) => {
-    const list = buildReviewQueue(
-      wordbooks,
-      allEntries,
-      selectedScopeIds,
-      mode,
-      Date.now()
-    )
-    if (list.length === 0) return
-    reviewedThisSession.current.clear()
-    setQueue(list)
-    setSessionActive(true)
-    setSessionDone(false)
-    prepareCard(list[0])
-  }
+  const currentEntry = queue[0]
+  useLayoutEffect(() => {
+    prepareCard(currentEntry)
+  }, [currentEntry])
 
   const commitGradeAndAdvance = async (grade: ReviewGrade) => {
     const current = queue[0]
@@ -188,103 +136,10 @@ export function ReviewPage({
     await saveEntry(updatedEntry, true)
     await refreshAppState()
 
-    const rest = queue.slice(1)
-    const reviewed = reviewedThisSession.current
-    reviewed.set(current.id, updatedEntry)
-    const advanceNow = Date.now()
-    const ready: Entry[] = []
-    for (const [id, entry] of reviewed) {
-      if (entry.card.fsrs.due <= advanceNow) {
-        ready.push(entry)
-        reviewed.delete(id)
-      }
-    }
-    const insertPos = Math.min(3, rest.length)
-    const nextQueue = rest.slice(0, insertPos).concat(ready, rest.slice(insertPos))
-
-    if (nextQueue.length === 0) {
-      setQueue([])
-      setSessionDone(true)
-    } else {
-      setQueue(nextQueue)
-      prepareCard(nextQueue[0])
-    }
+    setQueue(advanceReviewQueue(queue, updatedEntry, reviewedThisSession.current, mode, Date.now()))
   }
 
-  // --- Scope Selection View ---
-  if (!sessionActive) {
-    const isAllSelected = selectedScopeIds.length === 0
-    return (
-      <div class="stack">
-        <div class="page-header">
-          <h1 class="page-title">{m.reviewTitle}</h1>
-        </div>
-
-        <div class="card stack-sm">
-          <div class="row-between">
-            <strong>{m.selectReviewScope}</strong>
-            <button
-              type="button"
-              class="btn btn-sm"
-              onClick={() => void persistScope([])}
-            >
-              {m.selectAllWordbooks}
-            </button>
-          </div>
-          <div class="stack-sm" style="gap: 6px">
-            {wordbooks.map((wb) => {
-              const checked = isAllSelected || selectedScopeIds.includes(wb.id)
-              const wbLang = getWordbookLang(wb)
-              return (
-                <label
-                  key={wb.id}
-                  style="display: flex; align-items: center; gap: 8px; cursor: pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleWordbookScope(wb.id)}
-                  />
-                  <span>{wb.name}</span>
-                  <span class="badge">
-                    {wbLang === 'yue' ? m.langBadgeYue : m.langBadgeEn}
-                  </span>
-                </label>
-              )
-            })}
-          </div>
-        </div>
-
-        <div class="row">
-          <button
-            type="button"
-            class="btn btn-lg btn-primary"
-            style="flex: 1"
-            disabled={duePreview.length === 0}
-            onClick={() => startSession('due')}
-          >
-            {m.dueReviewBtn(duePreview.length)}
-          </button>
-          <button
-            type="button"
-            class="btn btn-lg"
-            style="flex: 1"
-            disabled={newPreview.length === 0}
-            onClick={() => startSession('new')}
-          >
-            {m.learnNewBtn(newPreview.length)}
-          </button>
-        </div>
-
-        {duePreview.length === 0 && newPreview.length === 0 && (
-          <div class="alert">{m.noDueOrNew}</div>
-        )}
-      </div>
-    )
-  }
-
-  // --- Session Complete View ---
-  if (sessionDone || queue.length === 0) {
+  if (queue.length === 0) {
     return (
       <div class="card stack" style="text-align: center; padding: 36px 20px">
         <h2 style="margin: 0">{m.sessionDoneTitle}</h2>
@@ -295,12 +150,9 @@ export function ReviewPage({
           <button
             type="button"
             class="btn btn-primary"
-            onClick={() => {
-              setSessionActive(false)
-              setSessionDone(false)
-            }}
+            onClick={() => navigate('/wordbooks')}
           >
-            {m.backToScope}
+            {m.backToWordbooks}
           </button>
         </div>
       </div>
@@ -315,7 +167,7 @@ export function ReviewPage({
     ? undefined
     : entry.dict?.items.find((i) => i.audioUrl)?.audioUrl
   const ipa = isYue ? undefined : entry.dict?.items.find((i) => i.ipa)?.ipa
-  const isMultiScope = selectedScopeIds.length === 0 || selectedScopeIds.length > 1
+  const isMultiScope = selectedScopeIds?.length !== 1
   const answerParts = getSpellingAnswerParts(entry, currentOcc)
 
   const stageBadgeText = isYue
@@ -701,7 +553,7 @@ export function ReviewPage({
         <button
           type="button"
           class="btn btn-sm"
-          onClick={() => setSessionActive(false)}
+          onClick={() => navigate('/wordbooks')}
         >
           {m.exitReview}
         </button>

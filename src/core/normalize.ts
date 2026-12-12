@@ -330,7 +330,7 @@ export function normalizeSettings(raw: unknown): SyncedSettings {
     typeof src.lastYueWordbookId === 'string' ? src.lastYueWordbookId : undefined
   result.reviewScopeIds = Array.isArray(src.reviewScopeIds)
     ? src.reviewScopeIds.filter((s): s is string => typeof s === 'string')
-    : undefined
+    : src.reviewScopeIds === null ? null : undefined
   result.prefsUpdatedAt = normalizeFiniteNumber(src.prefsUpdatedAt, 0)
   return result
 }

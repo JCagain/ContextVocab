@@ -135,11 +135,12 @@ export type ReviewQueueMode = 'due' | 'new'
 export function buildReviewQueue(
   wordbooks: WordbookMeta[],
   entries: Entry[],
-  scopeIds: string[] | undefined,
+  scopeIds: SyncedSettings['reviewScopeIds'],
   mode: ReviewQueueMode,
   now = Date.now(),
   randomFn: () => number = Math.random
 ): Entry[] {
+  if (scopeIds === null) return []
   const activeWordbookIds = new Set(
     wordbooks.filter((wb) => !wb.deleted).map((wb) => wb.id)
   )
@@ -176,6 +177,22 @@ export function buildReviewQueue(
     shuffled[j] = tmp
   }
   return shuffled
+}
+
+export function advanceReviewQueue(
+  queue: Entry[], graded: Entry, reviewed: Map<string, Entry>, mode: ReviewQueueMode, now: number
+): Entry[] {
+  const rest = queue.slice(1)
+  reviewed.set(graded.id, graded)
+  const ready: Entry[] = []
+  for (const [id, entry] of reviewed) {
+    if (entry.card.fsrs.due <= now) {
+      ready.push(entry)
+      reviewed.delete(id)
+    }
+  }
+  const insertAt = mode === 'new' ? rest.length : Math.min(3, rest.length)
+  return rest.slice(0, insertAt).concat(ready, rest.slice(insertAt))
 }
 
 export function normalizeSpellingSegment(value: string): string {

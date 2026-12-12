@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Rating } from 'ts-fsrs'
 import {
+  advanceReviewQueue,
   applyReviewGrade,
   buildReviewQueue,
   checkSpelling,
@@ -73,9 +74,34 @@ describe('review queue & FSRS logic', () => {
 
     const dueAll = buildReviewQueue(wordbooks, entries, [], 'due', now)
     expect(dueAll.map((e) => e.id)).toEqual(['due-wb2', 'due-early', 'due-late'])
+    expect(buildReviewQueue(wordbooks, entries, null, 'due', now)).toEqual([])
+    expect(buildReviewQueue(wordbooks, entries, null, 'new', now)).toEqual([])
 
     const newAll = buildReviewQueue(wordbooks, entries, undefined, 'new', now, () => 0.1)
     expect(new Set(newAll.map((e) => e.id))).toEqual(new Set(['new-1', 'new-2']))
+  })
+
+  it('finishes the first pass before repeating new cards and only repeats cards that are due', () => {
+    const initial = 'abcdefg'.split('').map(id => makeEntry(id, 'wb', 0, 0))
+    const reviewed = new Map<string, Entry>()
+    let queue = initial
+    for (const [index, entry] of initial.entries()) {
+      expect(queue[0].id).toBe(entry.id)
+      const due = entry.id === 'a' ? 2 : entry.id === 'b' ? 3 : 100
+      queue = advanceReviewQueue(queue, makeEntry(entry.id, 'wb', 1, due), reviewed, 'new', index)
+    }
+    expect(queue.map(e => e.id)).toEqual(['a', 'b'])
+    queue = advanceReviewQueue(queue, makeEntry('a', 'wb', 2, 100), reviewed, 'new', 7)
+    queue = advanceReviewQueue(queue, makeEntry('b', 'wb', 2, 100), reviewed, 'new', 8)
+    expect(queue).toEqual([])
+  })
+
+  it('keeps the three-card reinsertion position in due review sessions', () => {
+    const queue = 'abcdef'.split('').map(id => makeEntry(id, 'wb', 1, 0))
+    const dueAgain = makeEntry('x', 'wb', 2, 10)
+    const reviewed = new Map([[dueAgain.id, dueAgain]])
+    const next = advanceReviewQueue(queue, makeEntry('a', 'wb', 2, 100), reviewed, 'due', 10)
+    expect(next.map(e => e.id)).toEqual(['b', 'c', 'd', 'x', 'e', 'f'])
   })
 
   it('serializes and deserializes FSRS Date <-> timestamp accurately', () => {

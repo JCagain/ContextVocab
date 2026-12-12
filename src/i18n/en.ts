@@ -227,6 +227,9 @@ export const en: Messages = {
   // EntryDetailPage
   entryNotFound: 'Entry not found',
   backToList: '← Back',
+  previousEntry: 'Previous word',
+  nextEntry: 'Next word',
+  includeInReview: (name: string) => `Include ${name} in review`,
   deleteEntryBtn: 'Delete Entry',
   editEntryKey: 'Edit Key',
   updatedKeyToast: 'Entry key updated.',
