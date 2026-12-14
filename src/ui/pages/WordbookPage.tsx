@@ -12,6 +12,7 @@ import { useI18n } from '../../i18n'
 import { deleteEntry } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { currentRoute, navigate } from '../router'
+import { useReviewScope } from '../useReviewScope'
 import { entryListPath, filterEntryList, readEntryListView, type EntryListView } from '../entryList'
 import {
   downloadTextFile,
@@ -61,6 +62,8 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
   const currentWb = isAll ? undefined : wordbooks.find((w) => w.id === wordbookId)
+  const { selectedIds, savingScope, setReviewScope } = useReviewScope()
+  const selectedAlone = selectedIds.size === 1 && selectedIds.has(wordbookId)
 
   const route = currentRoute.value
   const [filters, setFilters] = useState(() =>
@@ -185,12 +188,11 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           {!isAll && (
             <button
               type="button"
-              class="btn btn-primary"
-              onClick={() =>
-                navigate(`/review?wordbook=${encodeURIComponent(wordbookId)}`)
-              }
+              class="btn btn-sm"
+              disabled={savingScope || selectedAlone}
+              onClick={() => void setReviewScope([wordbookId])}
             >
-              {m.reviewOnlyThis}
+              {selectedAlone ? m.onlyWordbookSelected : m.reviewOnlyThis}
             </button>
           )}
           <button type="button" class="btn" onClick={handleExportCsv}>

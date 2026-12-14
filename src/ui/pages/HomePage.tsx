@@ -6,15 +6,15 @@ import {
   type WordbookMeta
 } from '../../core/types'
 import { useI18n } from '../../i18n'
-import { createWordbook, deleteWordbook, saveSyncedSettings, updateWordbook } from '../../storage/repo'
+import { createWordbook, deleteWordbook, updateWordbook } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { vocabUIConfigSignal } from '../config'
 import { navigate } from '../router'
+import { useReviewScope } from '../useReviewScope'
 import {
   downloadTextFile,
   entriesSignal,
   refreshAppState,
-  settingsSignal,
   showToast,
   syncStatusSignal,
   wordbooksSignal
@@ -33,12 +33,8 @@ export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?
   const sync = syncStatusSignal.value
   const waitingForFirstPull =
     sync.lastSyncAt === 0 && sync.kind !== 'unconfigured' && sync.kind !== 'synced'
-  const [singleBook, setSingleBook] = useState(initialReviewWordbookId)
-  const [savingScope, setSavingScope] = useState(false)
-  const storedScope = settingsSignal.value.reviewScopeIds
-  const scope = singleBook ? [singleBook] : storedScope
-  const selectAll = scope === undefined || scope?.length === 0
-  const selectedIds = new Set(selectAll ? wordbooks.map(wb => wb.id) : scope)
+  const { selectedIds, allSelected, singleBook, savingScope, setReviewScope } =
+    useReviewScope(initialReviewWordbookId)
 
   // Refresh the counts when the next card becomes due, even if the page stays open.
   const [, setClock] = useState(0)
@@ -68,22 +64,8 @@ export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?
     return () => window.clearTimeout(timer)
   }, [nextDue, now])
 
-  const setReviewScope = async (ids: string[] | null) => {
-    const updated = { ...settingsSignal.value, reviewScopeIds: ids, prefsUpdatedAt: Date.now() }
-    setSavingScope(true)
-    try {
-      await saveSyncedSettings(updated)
-      settingsSignal.value = updated
-      setSingleBook(undefined)
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSavingScope(false)
-    }
-  }
-
   const toggleBook = (id: string) => {
-    const ids = new Set(wordbooks.filter(wb => selectedIds.has(wb.id)).map(wb => wb.id))
+    const ids = new Set(selectedIds)
     if (ids.has(id)) ids.delete(id)
     else ids.add(id)
     if (ids.size === wordbooks.length) void setReviewScope([])
@@ -181,17 +163,17 @@ export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?
       </div>
 
       <div class="row">
-        <button type="button" class="btn btn-lg btn-primary" disabled={savingScope || !selectedDue}
+        <button type="button" class="btn btn-sm" disabled={savingScope || !selectedDue}
           onClick={() => startReview('due')}>
           {m.dueReviewBtn(selectedDue)}
         </button>
-        <button type="button" class="btn btn-lg" disabled={savingScope || !selectedNew}
+        <button type="button" class="btn btn-sm" disabled={savingScope || !selectedNew}
           onClick={() => startReview('new')}>
           {m.learnNewBtn(selectedNew)}
         </button>
-        <button type="button" class="btn btn-sm" onClick={() => void setReviewScope([])}
-          disabled={savingScope || wordbooks.every(wb => selectedIds.has(wb.id))}>
-          {m.selectAllWordbooks}
+        <button type="button" class="btn btn-sm" onClick={() => void setReviewScope(allSelected ? null : [])}
+          disabled={savingScope || wordbooks.length === 0}>
+          {allSelected ? m.deselectAllWordbooks : m.selectAllWordbooks}
         </button>
       </div>
 
@@ -334,10 +316,9 @@ export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?
               >
                 <button
                   type="button"
-                  class="btn btn-sm btn-primary"
-                  onClick={() =>
-                    navigate(`/review?wordbook=${encodeURIComponent(wb.id)}`)
-                  }
+                  class="btn btn-sm"
+                  disabled={savingScope || (selectedIds.size === 1 && selectedIds.has(wb.id))}
+                  onClick={() => void setReviewScope([wb.id])}
                 >
                   {m.reviewOnlyThis}
                 </button>
