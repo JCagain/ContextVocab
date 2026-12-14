@@ -307,7 +307,7 @@ export const en: Messages = {
   // ReviewPage
   reviewTitle: 'Review',
   selectReviewScope: 'Select Wordbooks',
-  selectAllWordbooks: 'Select All',
+  selectAllWordbooks: 'Select All Wordbooks',
   deselectAllWordbooks: 'Deselect All',
   dueReviewBtn: (n: number) => `Due Review (${n})`,
   learnNewBtn: (n: number) => `Learn New (${n})`,

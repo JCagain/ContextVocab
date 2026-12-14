@@ -289,7 +289,7 @@ export const zh = {
   // ReviewPage
   reviewTitle: '背单词',
   selectReviewScope: '选择复习范围',
-  selectAllWordbooks: '全选',
+  selectAllWordbooks: '全选单词本',
   deselectAllWordbooks: '全部取消',
   dueReviewBtn: (n: number) => `到期复习（${n}）`,
   learnNewBtn: (n: number) => `学习新词（${n}）`,

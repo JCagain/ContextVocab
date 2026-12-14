@@ -100,3 +100,37 @@
 [单词本浏览与背词入口](wordbook_review_amendment.md)及[选择按钮调整](wordbook_selection_amendment.md)已在本地实现。类型检查、73 项 Vitest 测试和生产构建通过。
 
 隔离 Chrome 使用虚构词条验证了两处「单独选中」均停留在原页，选本计数随操作更新，全选与全部取消可切换，刷新后保留选择。390 像素宽的视口下，三个工具栏按钮同高并排。跨词本前后翻页后返回列表保留搜索条件。学习七个新词时，第一张在中途到期，实际在七个词全部出现后才再次展示。
+
+---
+
+## v2.1.4 增量实施与验收记录
+
+基线提交为 `18cd605`（首次升至 `2.1.3`）。本次对应三份规格补充。[单词本浏览与背词入口调整](wordbook_review_amendment.md)、[单词本选择按钮调整](wordbook_selection_amendment.md)、[单词本工具栏对齐](wordbook_toolbar_amendment.md)
+
+### 1. 需求确认决策
+
+- 词条详情可向前、向后翻页，范围和顺序以进入详情时的列表为准。
+- 学习新词时，同批新词各出现一次后才重复已答词。顶栏的背词入口移到单词本页，分别显示「到期复习」和「学习新词」。
+- 词本卡片上的复选框控制学习范围。「单独选中」保存当前词本为唯一的学习范围，点击后留在当前页。工具栏左侧显示「全选单词本」或「全部取消」，两个小尺寸学习按钮成组靠右。
+
+### 2. 核心实现摘要
+
+1. **词条翻页与列表恢复**（`src/ui/entryList.ts`、`src/ui/router.ts`、`src/ui/pages/WordbookPage.tsx`、`src/ui/pages/EntryDetailPage.tsx`）将单词本范围、搜索、筛选和排序写入路由。词条详情据此定位前后相邻词条，首尾禁用对应按钮，返回时恢复原列表视图。
+2. **同轮卡片顺序**（`src/core/review.ts`、`src/ui/pages/ReviewPage.tsx`）由 `advanceReviewQueue` 处理已答且再次到期的卡片。学习新词时追加到队尾，到期复习时插到前面最多三张待答卡之后。
+3. **背词入口与工具栏**（`src/ui/components/TopBar.tsx`、`src/ui/pages/HomePage.tsx`、`src/styles.css`、`src/i18n/`）移除独立的「背单词」标签与「开始背词」入口。单词本页在「全部生词」下方显示当前范围内的到期数和新词数。选择按钮靠左，学习按钮靠右，宽度不足时两个学习按钮一起换行。
+4. **学习范围保存与同步**（`src/ui/useReviewScope.ts`、`src/ui/pages/HomePage.tsx`、`src/ui/pages/WordbookPage.tsx`、`src/core/normalize.ts`、`src/core/merge.ts`）卡片和词本详情共用范围设置。`reviewScopeIds` 用 `null` 表示全部取消，空数组或缺省值表示全选。保存、重载与同步合并均保留全部取消状态，两个学习按钮随之禁用。
+5. **版本更新**。`package.json`、`package-lock.json` 与 `src/ui/pages/SettingsPage.tsx`（`APP_VERSION`）同步升至 `2.1.4`。
+
+### 3. 本地验证结果
+
+- `npm.cmd run typecheck`（`tsc --noEmit`）通过。
+- `npm.cmd test`（`vitest run`）通过，**10 个测试文件、73 项测试用例**。`tests/review.test.ts` 覆盖新词首次展示顺序、到期复习回插位置及空范围队列。`tests/merge.test.ts` 覆盖全部取消经同步合并和数据规整后仍生效。
+- `npm.cmd run build`（`tsc --noEmit && vite build`）通过，生成 `dist/index.html`、`dist/manifest.webmanifest` 与 `dist/sw.js`，PWA 预缓存 13 项资源。
+- 隔离 Chrome 使用虚构词条验证了跨词本前后翻页、返回列表恢复搜索，以及七个新词各首次出现后才重复第一张卡片。卡片和详情页的「单独选中」均停留在当前页，学习计数随范围更新，刷新后保留选择。
+- 在 1280、390 和 320 像素宽的视口中验证了「全选单词本」与「全部取消」切换以及左右对齐。1280 和 390 像素宽时三个按钮同一行，320 像素宽时两个学习按钮换行后继续靠右。
+
+### 4. 提交状态
+
+- **已发布的前期改动**。`ef7151a` 与 `4023fa4` 包含词条翻页、新词顺序、背词入口迁移和选本操作。GitHub Pages 已部署 `4023fa4`，该次部署的版本号为 `2.1.3`。
+- **v2.1.4 实现提交**。本节随工具栏对齐、全选文案和版本号更新一同提交到 `main`。部署状态见 [GitHub Pages 发布记录](https://github.com/JCagain/ContextVocab/actions/workflows/deploy.yml?query=branch%3Amain)。
+- **版本标签**。`v2.1.4` 尚未创建。

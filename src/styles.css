@@ -368,6 +368,11 @@ button {
   box-shadow: var(--shadow-md);
 }
 
+.wordbook-study-actions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+
 .review-scope-check {
   display: inline-flex;
   align-items: center;

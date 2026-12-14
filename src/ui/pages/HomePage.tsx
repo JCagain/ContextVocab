@@ -163,18 +163,20 @@ export function HomePage({ initialReviewWordbookId }: { initialReviewWordbookId?
       </div>
 
       <div class="row">
-        <button type="button" class="btn btn-sm" disabled={savingScope || !selectedDue}
-          onClick={() => startReview('due')}>
-          {m.dueReviewBtn(selectedDue)}
-        </button>
-        <button type="button" class="btn btn-sm" disabled={savingScope || !selectedNew}
-          onClick={() => startReview('new')}>
-          {m.learnNewBtn(selectedNew)}
-        </button>
         <button type="button" class="btn btn-sm" onClick={() => void setReviewScope(allSelected ? null : [])}
           disabled={savingScope || wordbooks.length === 0}>
           {allSelected ? m.deselectAllWordbooks : m.selectAllWordbooks}
         </button>
+        <div class="row wordbook-study-actions">
+          <button type="button" class="btn btn-sm" disabled={savingScope || !selectedDue}
+            onClick={() => startReview('due')}>
+            {m.dueReviewBtn(selectedDue)}
+          </button>
+          <button type="button" class="btn btn-sm" disabled={savingScope || !selectedNew}
+            onClick={() => startReview('new')}>
+            {m.learnNewBtn(selectedNew)}
+          </button>
+        </div>
       </div>
 
       {showCreate && (

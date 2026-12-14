@@ -40,7 +40,7 @@ import {
   wordbooksSignal
 } from '../state'
 
-const APP_VERSION = '2.1.3'
+const APP_VERSION = '2.1.4'
 
 export interface SettingsPageProps {
   renderExtraAppearance?: () => ComponentChildren
