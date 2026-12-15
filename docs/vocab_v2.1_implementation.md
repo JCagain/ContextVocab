@@ -138,3 +138,7 @@
 ## 单词本详情页与词条页控件调整
 
 对应[单词本详情页顶部与筛选控件](wordbook_list_header_amendment.md)。`npm.cmd test` 通过 10 个测试文件、73 项用例，`npm.cmd run build` 通过。本节随实现提交到 `main`。部署状态见 [GitHub Pages 发布记录](https://github.com/JCagain/ContextVocab/actions/workflows/deploy.yml?query=branch%3Amain)。
+
+## 单词本详情页页头对齐
+
+对应[单词本详情页页头对齐](wordbook_header_layout_amendment.md)。隔离 Chrome 在 1280、390 和 320 像素宽的视口中验证了页头对齐、返回单词本列表及描述与搜索框之间的 25 像素间距。`npm.cmd test` 通过 10 个测试文件、73 项用例，`npm.cmd run build` 通过。本节随实现提交到 `main`。部署状态见 [GitHub Pages 发布记录](https://github.com/JCagain/ContextVocab/actions/workflows/deploy.yml?query=branch%3Amain)。

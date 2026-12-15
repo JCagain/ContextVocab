@@ -138,14 +138,12 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
 
   return (
     <div class="stack">
-      <div class="row">
-        <button type="button" class="btn btn-sm" onClick={() => navigate('/wordbooks')}>
-          {m.backToWordbooks}
-        </button>
-      </div>
-      <div class="page-header">
-        <div>
-          <div class="row" style="gap: 8px">
+      <div class="stack-sm">
+        <header class="wordbook-header">
+          <button type="button" class="btn btn-sm" onClick={() => navigate('/wordbooks')}>
+            {m.backToList}
+          </button>
+          <div class="row wordbook-header-title">
             <h1 class="page-title">
               {isAll ? m.allWordbooksTitle : currentWb?.name}
             </h1>
@@ -156,81 +154,81 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
             )}
           </div>
           {currentWb?.description && (
-            <div class="small muted">{currentWb.description}</div>
+            <div class="small muted wordbook-header-description">{currentWb.description}</div>
           )}
-        </div>
-      </div>
+        </header>
 
-      {/* Filters & Sort */}
-      <div class="card stack-sm">
-        <input
-          class="input"
-          placeholder={m.searchEntriesPlaceholder}
-          value={view.search}
-          onInput={(e) => updateFilters({ search: e.currentTarget.value })}
-        />
-        <div class="row wordbook-filters">
-          <select
-            class="select control-sm"
-            value={view.stage}
-            onChange={(e) => updateFilters({ stage: e.currentTarget.value as EntryListView['stage'] })}
-          >
-            <option value="all">{m.filterAllStages}</option>
-            <option value="recognition">
-              {currentWbLang === 'yue'
-                ? m.stageYue1
-                : currentWbLang === 'en'
-                  ? m.stageEn1
-                  : `${m.stageEn1} / ${m.stageYue1}`}
-            </option>
-            <option value="spelling">
-              {currentWbLang === 'yue'
-                ? m.stageYue2
-                : currentWbLang === 'en'
-                  ? m.stageEn2
-                  : `${m.stageEn2} / ${m.stageYue2}`}
-            </option>
-          </select>
+        {/* Filters & Sort */}
+        <div class="card stack-sm">
+          <input
+            class="input"
+            placeholder={m.searchEntriesPlaceholder}
+            value={view.search}
+            onInput={(e) => updateFilters({ search: e.currentTarget.value })}
+          />
+          <div class="row wordbook-filters">
+            <select
+              class="select control-sm"
+              value={view.stage}
+              onChange={(e) => updateFilters({ stage: e.currentTarget.value as EntryListView['stage'] })}
+            >
+              <option value="all">{m.filterAllStages}</option>
+              <option value="recognition">
+                {currentWbLang === 'yue'
+                  ? m.stageYue1
+                  : currentWbLang === 'en'
+                    ? m.stageEn1
+                    : `${m.stageEn1} / ${m.stageYue1}`}
+              </option>
+              <option value="spelling">
+                {currentWbLang === 'yue'
+                  ? m.stageYue2
+                  : currentWbLang === 'en'
+                    ? m.stageEn2
+                    : `${m.stageEn2} / ${m.stageYue2}`}
+              </option>
+            </select>
 
-          <select
-            class="select control-sm"
-            value={view.status}
-            onChange={(e) => updateFilters({ status: e.currentTarget.value as EntryListView['status'] })}
-          >
-            <option value="all">{m.filterAllStatus}</option>
-            <option value="pending">{m.statusPending}</option>
-            <option value="notfound">{m.statusNotfound}</option>
-            <option value="ok">{m.statusOk}</option>
-          </select>
+            <select
+              class="select control-sm"
+              value={view.status}
+              onChange={(e) => updateFilters({ status: e.currentTarget.value as EntryListView['status'] })}
+            >
+              <option value="all">{m.filterAllStatus}</option>
+              <option value="pending">{m.statusPending}</option>
+              <option value="notfound">{m.statusNotfound}</option>
+              <option value="ok">{m.statusOk}</option>
+            </select>
 
-          <select
-            class="select control-sm"
-            value={view.sort}
-            onChange={(e) => updateFilters({ sort: e.currentTarget.value as EntryListView['sort'] })}
-          >
-            <option value="createdAt">{m.sortCreatedAt}</option>
-            <option value="due">{m.sortDue}</option>
-            <option value="key">{m.sortKey}</option>
-          </select>
+            <select
+              class="select control-sm"
+              value={view.sort}
+              onChange={(e) => updateFilters({ sort: e.currentTarget.value as EntryListView['sort'] })}
+            >
+              <option value="createdAt">{m.sortCreatedAt}</option>
+              <option value="due">{m.sortDue}</option>
+              <option value="key">{m.sortKey}</option>
+            </select>
 
-          <button
-            type="button"
-            class="btn btn-sm"
-            onClick={() => updateFilters({ ascending: !view.ascending })}
-          >
-            {view.ascending ? m.sortAsc : m.sortDesc}
-          </button>
-
-          {pendingCount > 0 && (
             <button
               type="button"
-              class="btn btn-sm btn-primary"
-              disabled={backfilling}
-              onClick={() => void handleManualBackfill()}
+              class="btn btn-sm"
+              onClick={() => updateFilters({ ascending: !view.ascending })}
             >
-              {backfilling ? m.backfilling : m.manualBackfill(pendingCount)}
+              {view.ascending ? m.sortAsc : m.sortDesc}
             </button>
-          )}
+
+            {pendingCount > 0 && (
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                disabled={backfilling}
+                onClick={() => void handleManualBackfill()}
+              >
+                {backfilling ? m.backfilling : m.manualBackfill(pendingCount)}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
