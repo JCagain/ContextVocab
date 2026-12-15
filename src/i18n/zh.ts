@@ -210,6 +210,7 @@ export const zh = {
   // EntryDetailPage
   entryNotFound: '找不到该生词条目',
   backToList: '← 返回列表',
+  backToWordbook: '← 返回单词本',
   previousEntry: '上一个',
   nextEntry: '下一个',
   includeInReview: (name: string) => `勾选「${name}」参与背词`,

@@ -501,7 +501,7 @@ function EntryDetail({
       <div class="row-between">
         <div class="row">
           <button type="button" class="btn btn-sm" onClick={() => navigate(entryListPath(view))}>
-            {m.backToList}
+            {m.backToWordbook}
           </button>
           <button type="button" class="btn btn-sm" disabled={!previous}
             onClick={() => previous && navigate(entryListPath(view, previous.id))}>
