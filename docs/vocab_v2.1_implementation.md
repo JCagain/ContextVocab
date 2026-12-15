@@ -134,3 +134,7 @@
 - **已发布的前期改动**。`ef7151a` 与 `4023fa4` 包含词条翻页、新词顺序、背词入口迁移和选本操作。GitHub Pages 已部署 `4023fa4`，该次部署的版本号为 `2.1.3`。
 - **v2.1.4 实现提交**。本节随工具栏对齐、全选文案和版本号更新一同提交到 `main`。部署状态见 [GitHub Pages 发布记录](https://github.com/JCagain/ContextVocab/actions/workflows/deploy.yml?query=branch%3Amain)。
 - **版本标签**。`v2.1.4` 尚未创建。
+
+## 单词本详情页与词条页控件调整
+
+对应[单词本详情页顶部与筛选控件](wordbook_list_header_amendment.md)。`npm.cmd test` 通过 10 个测试文件、73 项用例，`npm.cmd run build` 通过。本节随实现提交到 `main`。部署状态见 [GitHub Pages 发布记录](https://github.com/JCagain/ContextVocab/actions/workflows/deploy.yml?query=branch%3Amain)。

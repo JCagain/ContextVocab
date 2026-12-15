@@ -409,6 +409,16 @@ button {
   border-color: var(--primary);
 }
 
+.wordbook-filters .select {
+  width: auto;
+}
+
+.control-sm {
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  height: calc(1.6em + 10px);
+}
+
 .textarea {
   resize: vertical;
   min-height: 110px;

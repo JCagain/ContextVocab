@@ -625,7 +625,7 @@ function EntryDetail({
         <div class="row">
           <span class="small muted">{m.belongingWordbook}</span>
           <select
-            class="select"
+            class="select control-sm"
             style="width: auto"
             value={moveTargetWbId}
             onChange={(e) =>
@@ -706,7 +706,7 @@ function EntryDetail({
 
         <div class="row">
           <input
-            class="input"
+            class="input control-sm"
             style="flex: 1"
             value={queryInput}
             placeholder={m.queryPlaceholder}

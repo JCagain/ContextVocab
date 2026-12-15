@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'preact/hooks'
-import { exportEntriesToCsv } from '../../core/csv'
 import {
   getEntryAudioUrl,
   getEntryLang,
@@ -12,10 +11,8 @@ import { useI18n } from '../../i18n'
 import { deleteEntry } from '../../storage/repo'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { currentRoute, navigate } from '../router'
-import { useReviewScope } from '../useReviewScope'
 import { entryListPath, filterEntryList, readEntryListView, type EntryListView } from '../entryList'
 import {
-  downloadTextFile,
   entriesSignal,
   playAudioUrl,
   refreshAppState,
@@ -62,8 +59,6 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
   const wordbooks = wordbooksSignal.value
   const allEntries = entriesSignal.value
   const currentWb = isAll ? undefined : wordbooks.find((w) => w.id === wordbookId)
-  const { selectedIds, savingScope, setReviewScope } = useReviewScope()
-  const selectedAlone = selectedIds.size === 1 && selectedIds.has(wordbookId)
 
   const route = currentRoute.value
   const [filters, setFilters] = useState(() =>
@@ -132,15 +127,6 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
     }
   }
 
-  const handleExportCsv = () => {
-    const csv = exportEntriesToCsv(filtered, wbNameMap, uiLang)
-    const filename = isAll
-      ? m.exportAllCsvFile
-      : `${currentWb?.name ?? 'wordbook'}.csv`
-    downloadTextFile(filename, csv, 'text/csv;charset=utf-8')
-    showToast(m.exportedCountCsvToast(filtered.length))
-  }
-
   const handleDeleteEntry = async () => {
     if (!deletingEntry) return
     const key = deletingEntry.key
@@ -152,6 +138,11 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
 
   return (
     <div class="stack">
+      <div class="row">
+        <button type="button" class="btn btn-sm" onClick={() => navigate('/wordbooks')}>
+          {m.backToWordbooks}
+        </button>
+      </div>
       <div class="page-header">
         <div>
           <div class="row" style="gap: 8px">
@@ -168,37 +159,6 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
             <div class="small muted">{currentWb.description}</div>
           )}
         </div>
-        <div class="row">
-          <select
-            class="select"
-            style="width: auto"
-            value={wordbookId}
-            onChange={(e) => {
-              const next = (e.target as HTMLSelectElement).value
-              navigate(`/wordbooks/${encodeURIComponent(next)}`)
-            }}
-          >
-            <option value="all">{m.allWordbooksOption}</option>
-            {wordbooks.map((wb) => (
-              <option key={wb.id} value={wb.id}>
-                {wb.name}
-              </option>
-            ))}
-          </select>
-          {!isAll && (
-            <button
-              type="button"
-              class="btn btn-sm"
-              disabled={savingScope || selectedAlone}
-              onClick={() => void setReviewScope([wordbookId])}
-            >
-              {selectedAlone ? m.onlyWordbookSelected : m.reviewOnlyThis}
-            </button>
-          )}
-          <button type="button" class="btn" onClick={handleExportCsv}>
-            {m.exportCsv}
-          </button>
-        </div>
       </div>
 
       {/* Filters & Sort */}
@@ -209,10 +169,9 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           value={view.search}
           onInput={(e) => updateFilters({ search: e.currentTarget.value })}
         />
-        <div class="row">
+        <div class="row wordbook-filters">
           <select
-            class="select"
-            style="width: auto"
+            class="select control-sm"
             value={view.stage}
             onChange={(e) => updateFilters({ stage: e.currentTarget.value as EntryListView['stage'] })}
           >
@@ -234,8 +193,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           </select>
 
           <select
-            class="select"
-            style="width: auto"
+            class="select control-sm"
             value={view.status}
             onChange={(e) => updateFilters({ status: e.currentTarget.value as EntryListView['status'] })}
           >
@@ -246,8 +204,7 @@ export function WordbookPage({ wordbookId }: WordbookPageProps) {
           </select>
 
           <select
-            class="select"
-            style="width: auto"
+            class="select control-sm"
             value={view.sort}
             onChange={(e) => updateFilters({ sort: e.currentTarget.value as EntryListView['sort'] })}
           >
